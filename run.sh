@@ -152,7 +152,7 @@ reaching Maven Central (repo.maven.apache.org), not a code problem. Try, in orde
   1. Run ./run.sh again (downloads resume from ~/.m2).
   2. Turn off VPN / proxy / iCloud Private Relay, or switch network (e.g. phone hotspot), then ./run.sh.
   3. Use a mirror:  MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2 ./run.sh
-If the errors mention a Java file or a test instead, paste them to Claude.
+If the errors mention a Java file or a test instead, the problem is in the code: start from the first error listed.
 MSG
   exit 1
 }
@@ -247,7 +247,7 @@ memory_use() {
 
 # Everything we need to see why MySQL is not up. Called automatically after 90s and by ./run.sh diagnose.
 mysql_report() {
-  say "MySQL is not healthy yet: details (paste this to Claude)"
+  say "MySQL is not healthy yet: details"
   docker_facts
   echo "   host: $(uname -sm), $(dc version --short 2>/dev/null | sed 's/^/compose /')"
   if command -v lsof >/dev/null 2>&1; then
@@ -285,7 +285,7 @@ start_mysql_first() {
     if [ "$waited" -ge "$MYSQL_GIVE_UP_AFTER" ]; then
       kill "$pid" 2>/dev/null || true
       { echo; echo "--- after ${waited}s ---"; mysql_report; } 2>&1 | tee -a run-diagnose.txt
-      die "MySQL did not become healthy in ${waited}s. Send Claude the file run-diagnose.txt (in this folder)."
+      die "MySQL did not become healthy in ${waited}s. See run-diagnose.txt (in this folder) for details."
     fi
     printf '\r   waiting for MySQL... %ss' "$waited"
     sleep 5
@@ -303,12 +303,12 @@ start_with_watchdog() {
     if [ "$waited" -ge "$STARTUP_TIMEOUT" ]; then
       kill "$pid" 2>/dev/null || true
       diagnose 2>&1 | tee run-diagnose.txt
-      die "Startup took longer than ${STARTUP_TIMEOUT}s. Send Claude the file run-diagnose.txt (in this folder)."
+      die "Startup took longer than ${STARTUP_TIMEOUT}s. See run-diagnose.txt (in this folder) for details."
     fi
   done
   if ! wait "$pid"; then
     diagnose 2>&1 | tee run-diagnose.txt
-    die "docker compose up failed. Send Claude the file run-diagnose.txt (in this folder)."
+    die "docker compose up failed. See run-diagnose.txt (in this folder) for details."
   fi
 }
 
@@ -380,7 +380,7 @@ wait_healthy() {
   echo
   diagnose 2>&1 | tee run-diagnose.txt
   if [ "$docker_answers" = 0 ]; then die "Docker stopped answering, so I can't tell whether the containers are healthy. See above."; fi
-  die "Not healthy after $((HEALTHY_TIMEOUT / 60)) min: $(echo $bad). Send Claude the file run-diagnose.txt (in this folder)."
+  die "Not healthy after $((HEALTHY_TIMEOUT / 60)) min: $(echo $bad). See run-diagnose.txt (in this folder) for details."
 }
 
 # Says how much memory Docker has, and warns when it is probably too little.

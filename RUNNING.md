@@ -170,8 +170,8 @@ Known limits:
 
   `./run.sh` now starts MySQL on its own first and waits up to 4 minutes for it. If MySQL is not healthy after
   90 seconds it prints a block headed "MySQL is not healthy yet" (container state, restart count, health-check
-  results, Docker memory, the last 80 MySQL log lines) and saves it to `run-diagnose.txt` in this folder. Send
-  that file to Claude. `./run.sh diagnose` prints the same at any time.
+  results, Docker memory, the last 80 MySQL log lines) and saves it to `run-diagnose.txt` in this folder. Look
+  there first for the cause. `./run.sh diagnose` prints the same at any time.
 
   What the compose file already does about it: MySQL runs from a small image with the schema script baked in
   (no folder shared from your Mac), it no longer publishes port 3306 on the Mac (the services reach it inside

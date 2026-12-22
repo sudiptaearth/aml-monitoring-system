@@ -19,9 +19,8 @@ Then open http://localhost:3000. Prerequisites, commands and what to expect: **[
 | `common-lib/` | Error model, correlation-ID filter, versioned event schemas, Kafka topics |
 | `frontend-react/` | React 19 + Vite compliance portal |
 | `infra/` | Dockerfiles, MySQL init, object storage config |
-| `docs/` | Requirements, architecture, [flowchart of the main flow](docs/flow.md), wireframes, deployment guide, ADRs |
+| `docs/` | Requirements, architecture, [flowchart of the main flow](docs/flow.md), wireframes, deployment guide, ADRs, [completeness tracker](docs/FD-AML_completeness_checklist.xlsx) |
 | `Jenkinsfile`, `.github/workflows/` | CI |
-| `PROGRESS.md` | What is done and what is next |
 
 ## Development
 - Backend tests: `./mvnw verify`

@@ -6,6 +6,7 @@
 | [architecture.md](architecture.md) | 24.02 | Logical architecture, event flows, sequences, deployment topology |
 | [wireframes.md](wireframes.md) | 24.06 | Low-fidelity wireframes for all 20 screens |
 | [deployment.md](deployment.md) | 24.x | Running the stack locally, secrets, ports |
+| [FD-AML_completeness_checklist.xlsx](FD-AML_completeness_checklist.xlsx) | — | Tracker: every case study requirement with its status, weight and score |
 | [adr/](adr/) | — | Architecture decision records |
 
 Training build: synthetic data only (§22). Nothing here is a claim of regulatory certification.
