@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Outlet } from "react-router-dom";
 import { Header } from "../components/common/Header";
+import { RepositoryLink } from "../components/common/RepositoryLink";
 import { Sidebar } from "../components/common/Sidebar";
 
 /**
@@ -19,10 +20,15 @@ export function AppShell({ area, contextBar }) {
       <div className="app-shell__body">
         <Sidebar open={navOpen} onNavigate={() => setNavOpen(false)} />
         {navOpen && <div className="sidebar-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />}
-        <main id="main-content" className="app-shell__main" tabIndex={-1}>
-          {contextBar}
-          <Outlet />
-        </main>
+        <div className="app-shell__content">
+          <main id="main-content" className="app-shell__main" tabIndex={-1}>
+            {contextBar}
+            <Outlet />
+          </main>
+          <footer className="app-shell__footer">
+            <RepositoryLink />
+          </footer>
+        </div>
       </div>
     </div>
   );

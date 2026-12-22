@@ -1,4 +1,5 @@
 import { Outlet } from "react-router-dom";
+import { RepositoryLink } from "../components/common/RepositoryLink";
 
 // Unauthenticated screens: login, MFA, recovery.
 export function AuthLayout() {
@@ -11,6 +12,9 @@ export function AuthLayout() {
           Authorized use only. Activity is monitored and recorded.
         </p>
       </main>
+      <footer>
+        <RepositoryLink />
+      </footer>
     </div>
   );
 }

@@ -10,6 +10,9 @@ See the main flow, from a transaction to a closed case:
 - **[Flowchart](docs/walkthrough/flow.md)**: the whole flow on one page
 - **[Guide](docs/walkthrough/guide.md)**: the same steps to try yourself, role by role
 
+For how it works inside, read the **[technical overview](docs/technical-overview.md)**: architecture, services, event flow,
+data, security and approvals.
+
 ## Quick start
 There are two ways to run the same system. [RUNNING.md](RUNNING.md) has the details and the help for problems.
 
@@ -64,7 +67,7 @@ Wait for **"FD-AML is running"**, then open http://localhost:3000. The users are
 | `common-lib/` | Error model, correlation-ID filter, versioned event schemas, Kafka topics |
 | `frontend-react/` | React 19 + Vite compliance portal |
 | `infra/` | Dockerfiles, MySQL init, object storage config |
-| `docs/` | [Walkthrough](docs/walkthrough/README.md), requirements, architecture, wireframes, deployment guide, ADRs, [completeness tracker](docs/FD-AML_completeness_checklist.xlsx) |
+| `docs/` | [Walkthrough](docs/walkthrough/README.md), [technical overview](docs/technical-overview.md), requirements, architecture, wireframes, deployment guide, ADRs, [completeness tracker](docs/FD-AML_completeness_checklist.xlsx) |
 | `Jenkinsfile`, `.github/workflows/` | CI |
 
 ## Development
