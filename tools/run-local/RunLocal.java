@@ -739,7 +739,7 @@ public class RunLocal {
                 continue;
             }
             // Spring Boot needs 3.6.3.
-            if (version.matches("(3\\.6\\.[3-9]|3\\.[89]|[4-9]\\.).*")) {
+            if (version.matches("(3\\.6\\.[3-9]|3\\.([89]|\\d\\d)|[4-9]\\.).*")) {
                 System.out.println("   Maven:  found " + version + ", " + home);
                 mavenFolder = Optional.of(home.resolve("bin"));
                 return mavenFolder;

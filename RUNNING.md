@@ -160,8 +160,8 @@ not have to be in the portal: Kafka is a set of Java libraries, and Maven fetche
 | Program | What to pick |
 |---|---|
 | Java 21 | The full JDK, not a JRE |
-| Maven 3.9 | The zip file is fine, unpacked in one of the places above |
-| Node 22 | The normal installer, which includes npm |
+| Maven 3.9 or newer | The zip file is fine, unpacked in one of the places above |
+| Node 22 or newer | The normal installer, which includes npm |
 | MySQL Server 8 or 9 | The server, not only Workbench. No database has to be set up |
 | Python 3.9 or newer | For `demo-data` only; add it to the PATH |
 
@@ -192,15 +192,19 @@ If Maven then says `PKIX path building failed`, let it use the certificates Wind
 If you already have MySQL or Kafka, only the installed program is used. It runs as a **separate copy with its own data and
 port** (MySQL 3307, Kafka 9094), so your own server can keep running and your databases and topics are not touched.
 
-To see what it finds, without downloading any of them except Java:
-
-```powershell
-.\run-local.cmd check
-```
+To see what it finds, without downloading any of them except Java, run `./run-local.sh check` in Git Bash or
+`.\run-local.cmd check` in PowerShell.
 
 ### Start it
 
-In PowerShell or the Command Prompt, in the repository folder:
+In the repository folder, in **Git Bash**:
+
+```sh
+./run-local.sh
+./run-local.sh demo-data
+```
+
+In **PowerShell** or the **Command Prompt**:
 
 ```powershell
 .\run-local.cmd
@@ -230,9 +234,8 @@ the computer.
 | `.\run-local.cmd reset` | Stop everything and delete this system's own data. Downloads are kept |
 | `.\run-local.cmd build` | Build again, even if nothing changed |
 
-The commands are the same in PowerShell and the Command Prompt. In **Git Bash** use `./run-local.sh`, which starts the same
-script: Git Bash does not understand `.\`. On macOS and Linux use `./run-local.sh` too; install Java, Node,
-MySQL 8 and Python yourself there.
+In **Git Bash**, type `./run-local.sh` instead of `.\run-local.cmd`, for example `./run-local.sh status`: Git Bash does not
+understand `.\`. On macOS and Linux use `./run-local.sh` too, and install Java, Node, MySQL and Python yourself.
 
 ### Use a server you run yourself
 

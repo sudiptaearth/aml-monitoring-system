@@ -65,4 +65,4 @@ Run the commands below from the repository folder.
   `CUS-10025` is the case study's sample customer: score 68, with each factor's points and its history.
 - Run the generator again: `created 0`, `replayed 5000`. Sending the same event twice never adds a row.
 - Five wrong passwords lock an account. Unlock it as `admin` in Users & Roles.
-- http://localhost:8761 (Eureka) lists the gateway and the 7 services (with Docker only).
+- http://localhost:8761 (Eureka) lists the gateway and the 7 services.
