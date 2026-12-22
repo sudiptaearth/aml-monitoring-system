@@ -4,6 +4,12 @@ A training build of the enterprise case study in `Fraud_Detection_AML_Monitoring
 Spring Boot 4.1.1 microservices, Spring Security, React 19, MySQL 8, Kafka, Docker and Jenkins.
 **Synthetic data only.** An alert is an indication for review, not proof of wrongdoing.
 
+## Walkthrough
+See the main flow, from a transaction to a closed case:
+- **[Video](docs/walkthrough/walkthrough.mp4)**: 3 minutes, with narration and captions
+- **[Flowchart](docs/walkthrough/flow.md)**: the whole flow on one page
+- **[Guide](docs/walkthrough/guide.md)**: the same steps to try yourself, role by role
+
 ## Quick start
 ```sh
 ./run.sh          # build and start everything in Docker
@@ -19,7 +25,7 @@ Then open http://localhost:3000. Prerequisites, commands and what to expect: **[
 | `common-lib/` | Error model, correlation-ID filter, versioned event schemas, Kafka topics |
 | `frontend-react/` | React 19 + Vite compliance portal |
 | `infra/` | Dockerfiles, MySQL init, object storage config |
-| `docs/` | Requirements, architecture, [flowchart of the main flow](docs/flow.md), wireframes, deployment guide, ADRs, [completeness tracker](docs/FD-AML_completeness_checklist.xlsx) |
+| `docs/` | [Walkthrough](docs/walkthrough/README.md), requirements, architecture, wireframes, deployment guide, ADRs, [completeness tracker](docs/FD-AML_completeness_checklist.xlsx) |
 | `Jenkinsfile`, `.github/workflows/` | CI |
 
 ## Development

@@ -1,6 +1,6 @@
 # The main flow
 
-From an incoming transaction to a closed case. [RUNNING.md](../RUNNING.md) walks through the same steps in the portal.
+From an incoming transaction to a closed case. [guide.md](guide.md) walks through the same steps in the portal.
 
 ```mermaid
 flowchart TD

@@ -2,6 +2,7 @@
 
 | Document | Scorecard | Contents |
 |---|---|---|
+| [walkthrough/](walkthrough/README.md) | — | Video, flowchart and click-through guide for the main flow |
 | [requirements.md](requirements.md) | 24.01 | Business requirements and functional specification (case study §1-10) |
 | [architecture.md](architecture.md) | 24.02 | Logical architecture, event flows, sequences, deployment topology |
 | [wireframes.md](wireframes.md) | 24.06 | Low-fidelity wireframes for all 20 screens |
