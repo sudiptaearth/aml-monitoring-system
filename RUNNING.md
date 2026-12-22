@@ -1,6 +1,10 @@
 # Running FD-AML on macOS, Windows or Linux
 
-How to set up, start and troubleshoot the system.
+How to set up, start and troubleshoot the system. There are two ways to run it:
+
+- **With Docker**: the rest of this page.
+- **[Without Docker](#run-without-docker-windows)**: the same MySQL, Kafka, Eureka and services, started directly. Made for
+  Windows; also works on macOS and Linux.
 
 ## One-time setup
 
@@ -102,10 +106,176 @@ Use this folder only. The older `wt-transactions`, `wt-monitoring`, `wt-cases` a
 all merged into it. They share its containers, so running `./run.sh` in one of them would replace this version.
 
 The generator ends with `created 5000`, `quarantined 50` (the 50 are broken on purpose). Give the alerts another
-minute, then open **http://localhost:3000**. Every user's password is `Demo@2026!`.
+minute, then open **http://localhost:3000** and sign in as one of the [demo users](#demo-users).
 
 `demo-data` uses Python 3.9 or newer if you have it, and otherwise runs the generator in Docker. Options go straight to
 the generator, for example `./run.sh demo-data --help`.
+
+## Demo users
+
+Both ways of running create these users. The password is the same for all of them: **`Demo@2026!`**
+
+| Username | Password | Name | Role |
+|---|---|---|---|
+| `analyst` | `Demo@2026!` | Arjun Analyst | AML Analyst |
+| `investigator` | `Demo@2026!` | Ira Investigator | Senior Investigator |
+| `mlro` | `Demo@2026!` | Meera Manager | Compliance Manager / MLRO |
+| `admin` | `Demo@2026!` | Asha Admin | Compliance Administrator |
+| `fraud` | `Demo@2026!` | Farhan Fraud | Fraud Analyst |
+| `auditor` | `Demo@2026!` | Anil Auditor | Auditor |
+| `viewer` | `Demo@2026!` | Vani Viewer | Read-only Management |
+
+Five wrong passwords lock an account; `admin` can unlock it in Users & Roles. These are made-up people for local use only:
+a real environment must not turn on `fdaml.demo.seed-users`.
+
+## Run without Docker (Windows)
+
+`run-local.cmd` starts the same parts as the Docker setup directly on Windows: MySQL 8, Kafka, Eureka, the seven services,
+the gateway and the portal. Together they use about 1.3 GB of memory. You don't need Docker, WSL or administrator rights.
+
+### What it needs
+
+It looks for these programs first and uses the ones it finds. It downloads only what is missing, into the folder
+`.run-local` in this repository, and installs nothing in Windows.
+
+| Program | Also looks here | If it is missing or too old |
+|---|---|---|
+| Java 21 or newer, the full JDK | `JAVA_HOME` | Downloads Eclipse Temurin 21 |
+| Node 20.19 or newer | | Downloads Node 22 |
+| Maven 3.6.3 or newer | `MAVEN_HOME`, and inside IntelliJ IDEA | The Maven wrapper in this repository downloads it |
+| MySQL 8 or 9, not MariaDB | `MYSQL_HOME`, and the MySQL service in Windows | Downloads MySQL 8.4 |
+| Kafka 4 | `KAFKA_HOME` | Maven fetches Kafka 4.1.1, as it does the other libraries |
+| Python 3.9 or newer, for `demo-data` only | | Downloads Python 3.13 |
+
+**You don't have to change the PATH.** It looks there and in `Program Files`. For Maven, MySQL and Kafka it also looks in
+`C:\`, `D:\`, `E:\`, `C:\tools`, your user folder with its Downloads, Documents and Desktop, and next to this repository.
+If a program is somewhere else, set its variable to the program's main folder. In PowerShell:
+`$env:MAVEN_HOME = "D:\programs\maven"`. In Git Bash: `export MAVEN_HOME='D:\programs\maven'`.
+
+#### On a company computer where downloads are blocked
+
+Install these from the company's software portal. With all of them present, the script downloads no programs. Kafka does
+not have to be in the portal: Kafka is a set of Java libraries, and Maven fetches them (43 MB).
+
+| Program | What to pick |
+|---|---|
+| Java 21 | The full JDK, not a JRE |
+| Maven 3.9 or newer | The zip file is fine, unpacked in one of the places above |
+| Node 22 or newer | The normal installer, which includes npm |
+| MySQL Server 8 or 9 | The server, not only Workbench. No database has to be set up |
+| Python 3.9 or newer | For `demo-data` only; add it to the PATH |
+
+The first start also downloads libraries with Maven and npm. If the public sites are blocked, ask IT for:
+
+1. The address of the company's **Maven repository** (often Artifactory or Nexus) that includes Maven Central, and whether
+   it needs a sign-in. For Kafka it must offer `org.apache.kafka:kafka_2.13:4.1.1`.
+2. The address of the company's **npm registry** that includes the packages of registry.npmjs.org.
+
+Then set them once. For npm: `npm config set registry <address>`. For Maven, put this in the file `.m2\settings.xml` in your
+user folder. If that file already exists, the computer may be set up already, so try without changing it first.
+
+```xml
+<settings>
+  <mirrors><mirror>
+    <id>company</id><mirrorOf>*</mirrorOf><url>ADDRESS</url>
+  </mirror></mirrors>
+  <!-- Only if the repository needs a sign-in. -->
+  <servers><server>
+    <id>company</id><username>USER</username><password>ACCESS TOKEN</password>
+  </server></servers>
+</settings>
+```
+
+If Maven then says `PKIX path building failed`, let it use the certificates Windows trusts, in PowerShell:
+`$env:MAVEN_OPTS = "-Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT"`
+
+If you already have MySQL or Kafka, only the installed program is used. It runs as a **separate copy with its own data and
+port** (MySQL 3307, Kafka 9094), so your own server can keep running and your databases and topics are not touched.
+
+To see what it finds, without downloading any of them except Java, run `./run-local.sh check` in Git Bash or
+`.\run-local.cmd check` in PowerShell.
+
+### Start it
+
+In the repository folder, in **Git Bash**:
+
+```sh
+./run-local.sh
+./run-local.sh demo-data
+```
+
+In **PowerShell** or the **Command Prompt**:
+
+```powershell
+.\run-local.cmd
+.\run-local.cmd demo-data
+```
+
+1. The first command says which programs it found and what it downloads, builds the system and starts each part in turn.
+   Allow 10 to 20 minutes the first time, depending on the downloads. Later starts take a minute or two. It ends with
+   **"FD-AML is running"**.
+2. The second command ends with `created 5000` and `quarantined 50` (those 50 are broken on purpose). Give the alerts another
+   minute.
+3. Open **http://localhost:3000** and sign in as one of the [demo users](#demo-users). As `analyst`, Overview shows 229 open
+   alerts.
+4. Follow [the click-through guide](docs/walkthrough/guide.md).
+
+The system keeps running in the background when you close the window. It does not start again by itself after you restart
+the computer.
+
+| Command | What it does |
+|---|---|
+| `.\run-local.cmd check` | Show which programs were found and what would be downloaded |
+| `.\run-local.cmd` | Start everything. Builds first if a source file changed |
+| `.\run-local.cmd demo-data` | Load the made-up transactions. Running it again adds nothing |
+| `.\run-local.cmd status` | Show whether each part answers |
+| `.\run-local.cmd logs services` | Show the end of a log: `mysql`, `kafka`, `discovery`, `services` or `gateway` |
+| `.\run-local.cmd stop` | Stop everything it started (your data is kept) |
+| `.\run-local.cmd reset` | Stop everything and delete this system's own data. Downloads are kept |
+| `.\run-local.cmd build` | Build again, even if nothing changed |
+
+In **Git Bash**, type `./run-local.sh` instead of `.\run-local.cmd`, for example `./run-local.sh status`: Git Bash does not
+understand `.\`. On macOS and Linux use `./run-local.sh` too, and install Java, Node, MySQL and Python yourself.
+
+### Use a server you run yourself
+
+Set these before you start. In PowerShell:
+
+```powershell
+$env:MYSQL_ADDRESS = "127.0.0.1:3306"
+$env:KAFKA_BOOTSTRAP_SERVERS = "127.0.0.1:9092"
+```
+
+- **MySQL**: first run `infra/mysql/init/01-schemas.sql` on it as an administrator. It adds eight databases and eight
+  accounts, and leaves others alone.
+- **Kafka**: the script adds the six `fdaml.` topics if they are missing, and changes nothing else.
+
+The script never starts or stops these servers, and `reset` does not delete their data.
+
+### What is different from Docker
+
+- The gateway serves the portal, instead of nginx.
+- Kafka never cleans up old messages, because Kafka on Windows can stop when it deletes files that are in use. The demo data
+  is small, and `reset` deletes it all.
+- The two setups keep separate data. They share the ports 3000, 8080, 8761 and 9094, so stop one before you start the other.
+- Other computers can't connect to it.
+
+### If something goes wrong
+
+- **"Another program already uses port ..."**: stop the Docker version with `.\run.cmd down`, or find the program:
+  `netstat -ano | findstr :8080` ends with its process ID, which Task Manager > Details lists. The ports are 3000, 3307, 8080
+  to 8086, 8088, 8761, 9094 and 9095.
+- **"MySQL could not create its data folder"**: MySQL needs the Microsoft Visual C++ runtime, which most computers have. Install
+  it with `winget install Microsoft.VCRedist.2015+.x64` and try again.
+- **`CRYPT_E_NO_REVOCATION_CHECK`, or `PKIX path building failed`**: company networks cause these. The script works around both:
+  if Windows can't ask whether a certificate was withdrawn, it goes on without that answer, and it lets Maven and Node use the
+  certificates Windows trusts. If you still see one of them, get the newest version of this repository.
+- **A download fails**: run the same command again. If a company network blocks it, install the program yourself, for example
+  `winget install EclipseAdoptium.Temurin.21.JDK`, `winget install OpenJS.NodeJS.LTS` or
+  `winget install Python.Python.3.13`, and open a new window.
+- **"... stopped while starting"**: the lines above the message say why. The whole logs are in `.run-local\logs`.
+- **A start fails after you installed another MySQL or Kafka version, or updated the code**: `.\run-local.cmd reset`, then
+  start again.
 
 ## The walkthrough
 

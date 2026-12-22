@@ -19,6 +19,9 @@ runs them, and adds `object-storage` (SeaweedFS S3 API, port 8333, with `object-
 Build: `./mvnw -DskipTests package` produces `*/target/app.jar`; `infra/docker/service.Dockerfile` packages any module
 (`MODULE` build arg) on a non-root JRE 21 image. The frontend image builds with Node 22 and serves with nginx.
 
+Without Docker, `run-local.cmd` or `run-local.sh` starts MySQL (3307), Kafka (9094), Eureka, the services in one JVM and the
+gateway directly on the computer. The gateway then also serves the portal on port 3000. Local use only.
+
 ## Secrets
 Compose uses development passwords (`.env.example`, `infra/mysql/init`, `infra/seaweedfs/s3.json`). They are for local
 training only. A real environment injects database, S3 and JWT signing secrets from a secret manager and never commits them.

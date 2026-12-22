@@ -25,6 +25,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.util.matcher.AndServerWebExchangeMatcher;
+import org.springframework.security.web.server.util.matcher.NegatedServerWebExchangeMatcher;
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -55,13 +58,22 @@ public class GatewaySecurityConfig {
     }
 
     @Bean
-    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, ReactiveJwtDecoder decoder) {
+    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, ReactiveJwtDecoder decoder,
+                                                  @Value("${fdaml.portal.directory:}") String portalDirectory) {
         JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
         authorities.setAuthoritiesClaimName("roles");
         authorities.setAuthorityPrefix("ROLE_");
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(authorities);
 
+        // The portal's own files are public, like on the web server that normally serves them (see PortalConfig).
+        if (!portalDirectory.isBlank()) {
+            http.authorizeExchange(ex -> ex
+                    .matchers(new AndServerWebExchangeMatcher(
+                            ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, "/**"),
+                            new NegatedServerWebExchangeMatcher(
+                                    ServerWebExchangeMatchers.pathMatchers("/api/**", "/actuator/**")))).permitAll());
+        }
         return http
                 // Stateless bearer tokens; the refresh/logout CSRF check lives in identity-service.
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)

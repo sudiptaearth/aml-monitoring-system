@@ -176,7 +176,8 @@ class Client:
                 problem = str(getattr(err, "reason", None) or err) or type(err).__name__
             if time.monotonic() >= deadline:
                 raise SystemExit(f"\nNo answer from {self.base} after {STARTUP_WAIT_SECONDS // 60} minutes ({problem}).\n"
-                                 "Check the containers with ./run.sh status. When all are healthy, run this again: "
+                                 "Check the system with ./run.sh status (or run-local status, without Docker). When all "
+                                 "services are healthy, run this again: "
                                  "events that were already stored are not added twice.")
             self._say_waiting(problem)
             time.sleep(RETRY_SECONDS)
@@ -240,6 +241,21 @@ def classify(status, body):
     return f"http_{status}"
 
 
+def send_transfer(args):
+    """One transfer dated now, to try a rule: the demo events are all older than a rule change made today."""
+    number = int(time.time())
+    client = Client(args.base_url, args.username, args.password, args.timeout)
+    client.token = args.token
+    if not client.token:
+        client.login()
+    status, body = client.post_event({
+        "eventId": f"try-{number}", "transactionId": f"TXN-TRY-{number}", "customerId": "CUS-TRY-1",
+        "transactionTimestamp": iso(datetime.now(timezone.utc)), "amount": money(args.transfer), "currency": "INR",
+        "transactionType": "WIRE", "channel": "ONLINE", "direction": "OUTGOING"})
+    print(f"{classify(status, body)}: TXN-TRY-{number}, {money(args.transfer):,} INR for CUS-TRY-1 (HTTP {status})")
+    return 0 if status == 201 else 1
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base-url", default="http://localhost:8080", help="API gateway (default %(default)s)")
@@ -255,8 +271,12 @@ def main():
     p.add_argument("--invalid-rate", type=float, default=0.01, help="share of extra invalid events")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--timeout", type=float, default=15)
+    p.add_argument("--transfer", type=Decimal, metavar="AMOUNT",
+                   help="send one outgoing INR transfer of this amount, dated now, for CUS-TRY-1, and nothing else")
     p.add_argument("--dry-run", action="store_true", help="print a sample and the planted customers, send nothing")
     args = p.parse_args()
+    if args.transfer is not None:
+        return send_transfer(args)
 
     events, planted = build_events(args)
     print(f"Prepared {len(events)} events for {args.customers} customers "
