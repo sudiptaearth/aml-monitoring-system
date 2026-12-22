@@ -1,6 +1,10 @@
 # Running FD-AML on macOS, Windows or Linux
 
-How to set up, start and troubleshoot the system.
+How to set up, start and troubleshoot the system. There are two ways to run it:
+
+- **With Docker**: the rest of this page.
+- **[Without Docker](#run-without-docker-windows)**: the same MySQL, Kafka, Eureka and services, started directly. Made for
+  Windows; also works on macOS and Linux.
 
 ## One-time setup
 
@@ -106,6 +110,106 @@ minute, then open **http://localhost:3000**. Every user's password is `Demo@2026
 
 `demo-data` uses Python 3.9 or newer if you have it, and otherwise runs the generator in Docker. Options go straight to
 the generator, for example `./run.sh demo-data --help`.
+
+## Run without Docker (Windows)
+
+`run-local.cmd` starts the same parts as the Docker setup directly on Windows: MySQL 8, Kafka, Eureka, the seven services,
+the gateway and the portal. Together they use about 1.3 GB of memory. You don't need Docker, WSL or administrator rights.
+
+### What it needs
+
+It looks for these programs first and uses the ones it finds. It downloads only what is missing, into the folder
+`.run-local` in this repository, and installs nothing in Windows.
+
+| Program | Where it looks | If it is missing or too old |
+|---|---|---|
+| Java 21 or newer, the full JDK | `JAVA_HOME`, the PATH, the usual folders in `Program Files` | Downloads Eclipse Temurin 21 |
+| Node 20.19 or newer | The PATH, `Program Files\nodejs` | Downloads Node 22 |
+| Maven 3.9 or newer | The PATH | The Maven wrapper in this repository downloads it |
+| MySQL 8 | `MYSQL_HOME`, the PATH, `Program Files\MySQL`, `C:\tools\mysql\current` | Downloads MySQL 8.4 |
+| Kafka 4 | `KAFKA_HOME`, the PATH, folders named `kafka...` in `C:\`, `C:\tools`, `Program Files` and your user folder | Downloads Kafka 4.1.1 |
+| Python 3.9 or newer, for `demo-data` only | `py`, `python3`, `python` | Downloads Python 3.13 |
+
+If you already have MySQL or Kafka, only the installed program is used. It runs as a **separate copy with its own data and
+port** (MySQL 3307, Kafka 9094), so your own server can keep running and your databases and topics are not touched.
+
+To see what it finds, without downloading any of them except Java:
+
+```powershell
+.\run-local.cmd check
+```
+
+### Start it
+
+In PowerShell or the Command Prompt, in the repository folder:
+
+```powershell
+.\run-local.cmd
+.\run-local.cmd demo-data
+```
+
+1. The first command says which programs it found and what it downloads, builds the system and starts each part in turn.
+   Allow 10 to 20 minutes the first time, depending on the downloads. Later starts take a minute or two. It ends with
+   **"FD-AML is running"**.
+2. The second command ends with `created 5000` and `quarantined 50` (those 50 are broken on purpose). Give the alerts another
+   minute.
+3. Open **http://localhost:3000** and sign in as `analyst`, `investigator`, `mlro`, `admin`, `fraud`, `auditor` or
+   `viewer`. Every password is `Demo@2026!`. As `analyst`, Overview shows 229 open alerts.
+4. Follow [the click-through guide](docs/walkthrough/guide.md).
+
+The system keeps running in the background when you close the window. It does not start again by itself after you restart
+the computer.
+
+| Command | What it does |
+|---|---|
+| `.\run-local.cmd check` | Show which programs were found and what would be downloaded |
+| `.\run-local.cmd` | Start everything. Builds first if a source file changed |
+| `.\run-local.cmd demo-data` | Load the made-up transactions. Running it again adds nothing |
+| `.\run-local.cmd status` | Show whether each part answers |
+| `.\run-local.cmd logs services` | Show the end of a log: `mysql`, `kafka`, `discovery`, `services` or `gateway` |
+| `.\run-local.cmd stop` | Stop everything it started (your data is kept) |
+| `.\run-local.cmd reset` | Stop everything and delete this system's own data. Downloads are kept |
+| `.\run-local.cmd build` | Build again, even if nothing changed |
+
+The commands are the same in PowerShell and the Command Prompt. On macOS and Linux use `./run-local.sh`; there it downloads
+only Kafka, so install Java, Node, MySQL 8 and Python yourself.
+
+### Use a server you run yourself
+
+Set these before you start. In PowerShell:
+
+```powershell
+$env:MYSQL_ADDRESS = "127.0.0.1:3306"
+$env:KAFKA_BOOTSTRAP_SERVERS = "127.0.0.1:9092"
+```
+
+- **MySQL**: first run `infra/mysql/init/01-schemas.sql` on it as an administrator. It adds eight databases and eight
+  accounts, and leaves others alone.
+- **Kafka**: the script adds the six `fdaml.` topics if they are missing, and changes nothing else.
+
+The script never starts or stops these servers, and `reset` does not delete their data.
+
+### What is different from Docker
+
+- The gateway serves the portal, instead of nginx.
+- Kafka never cleans up old messages, because Kafka on Windows can stop when it deletes files that are in use. The demo data
+  is small, and `reset` deletes it all.
+- The two setups keep separate data. They share the ports 3000, 8080, 8761 and 9094, so stop one before you start the other.
+- Other computers can't connect to it.
+
+### If something goes wrong
+
+- **"Another program already uses port ..."**: stop the Docker version with `.\run.cmd down`, or find the program:
+  `netstat -ano | findstr :8080` ends with its process ID, which Task Manager > Details lists. The ports are 3000, 3307, 8080
+  to 8086, 8088, 8761, 9094 and 9095.
+- **"MySQL could not create its data folder"**: MySQL needs the Microsoft Visual C++ runtime, which most computers have. Install
+  it with `winget install Microsoft.VCRedist.2015+.x64` and try again.
+- **A download fails**: run the same command again. If a company network blocks it, install the program yourself, for example
+  `winget install EclipseAdoptium.Temurin.21.JDK`, `winget install OpenJS.NodeJS.LTS` or
+  `winget install Python.Python.3.13`, and open a new window.
+- **"... stopped while starting"**: the lines above the message say why. The whole logs are in `.run-local\logs`.
+- **A start fails after you installed another MySQL or Kafka version, or updated the code**: `.\run-local.cmd reset`, then
+  start again.
 
 ## The walkthrough
 

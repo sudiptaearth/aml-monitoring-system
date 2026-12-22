@@ -11,3 +11,4 @@ coverage/
 .mvn/run-mirror-settings.xml
 run-diagnose.txt
 run-mysql-up.log
+.run-local/

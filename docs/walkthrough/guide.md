@@ -37,19 +37,15 @@ Run the commands below from the repository folder.
 1. Open **Rule Management** and click the pending version. Old and new thresholds are shown together. Click
    **Approve**. Version 2 is active and version 1 is retired.
 2. The new version applies to transactions dated from today (UTC); older ones keep the version of their own day. To see
-   it work, send one transfer of 900,000 INR dated now. The old threshold would have let it pass. On Windows, run this in
-   Git Bash or Ubuntu, not in PowerShell:
+   it work, send one transfer of 900,000 INR dated now. The old threshold would have let it pass. From
+   the repository folder:
 
    ```sh
-   TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
-     -d '{"username":"admin","password":"Demo@2026!"}' | sed -E 's/.*"accessToken":"([^"]+)".*/\1/')
-   ID=$(date +%s)
-   curl -s -w '  HTTP %{http_code}\n' -X POST http://localhost:8080/api/v1/transactions/events \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H "Idempotency-Key: try-$ID" \
-     -d '{"eventId":"try-'$ID'","transactionId":"TXN-TRY-'$ID'","customerId":"CUS-TRY-1",
-          "transactionTimestamp":"'$(date -u +%Y-%m-%dT%H:%M:%SZ)'","amount":900000,"currency":"INR",
-          "transactionType":"WIRE","channel":"ONLINE","direction":"OUTGOING"}'
+   ./run.sh demo-data --transfer 900000
    ```
+
+   On Windows that is `.\run.cmd demo-data --transfer 900000`, or `.\run-local.cmd demo-data --transfer 900000` if you
+   run without Docker.
 
    It prints `HTTP 201`. As `analyst`, filter **Alerts** by Customer `CUS-TRY-1`: the alert says `TM-001 v2`.
 3. Open **Users & Roles**. Edit someone's roles or lock an account; both need a reason, and you can't change your own.
@@ -68,4 +64,4 @@ Run the commands below from the repository folder.
   `CUS-10025` is the case study's sample customer: score 68, with each factor's points and its history.
 - Run the generator again: `created 0`, `replayed 5000`. Sending the same event twice never adds a row.
 - Five wrong passwords lock an account. Unlock it as `admin` in Users & Roles.
-- http://localhost:8761 (Eureka) lists the gateway and the 7 services.
+- http://localhost:8761 (Eureka) lists the gateway and the 7 services (with Docker only).

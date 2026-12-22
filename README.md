@@ -16,6 +16,9 @@ See the main flow, from a transaction to a closed case:
 ```
 On Windows, use `.\run.cmd` in PowerShell or the Command Prompt.
 
+**No Docker?** Run `.\run-local.cmd` on Windows, or `./run-local.sh` elsewhere. It runs the same stack directly. See
+[Run without Docker](RUNNING.md#run-without-docker-windows).
+
 Then open http://localhost:3000. Prerequisites, commands and what to expect: **[RUNNING.md](RUNNING.md)**.
 
 ## Layout
@@ -24,6 +27,7 @@ Then open http://localhost:3000. Prerequisites, commands and what to expect: **[
 | `api-gateway/`, `discovery-server/` | Spring Cloud Gateway, Eureka |
 | `identity-service/` … `audit-service/` | 8 business services (§3), one MySQL schema each |
 | `local-services/` | Runs the business services in one JVM to save memory on a laptop |
+| `tools/run-local/` | Runs the whole stack without Docker, for Windows |
 | `common-lib/` | Error model, correlation-ID filter, versioned event schemas, Kafka topics |
 | `frontend-react/` | React 19 + Vite compliance portal |
 | `infra/` | Dockerfiles, MySQL init, object storage config |
