@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Builds and runs FD-AML without Docker, on macOS, Linux and Git Bash. On Windows, run-local.cmd does the same.
+# Builds and runs FD-AML without Docker, on macOS and Linux. In Git Bash on Windows it starts run-local.cmd.
 # Usage: ./run-local.sh [check | start | demo-data | status | logs | stop | reset | build | help]
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# Git Bash and MSYS2: the .cmd knows where Windows keeps its programs, and downloads what is missing.
+case "$(uname -s)" in
+  *_NT*) export RUN_LOCAL_SCRIPT=./run-local.sh; exec ./run-local.cmd "$@" ;;
+esac
 
 is_java21() {
   local major

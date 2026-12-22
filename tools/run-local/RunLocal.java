@@ -1,5 +1,4 @@
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -21,6 +20,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,14 +30,19 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.net.ssl.SSLException;
 
 /**
  * Builds and runs FD-AML without Docker, on Windows, macOS and Linux, with the same parts as the Docker setup: MySQL 8,
@@ -62,7 +67,9 @@ public class RunLocal {
             """;
 
     static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
-    static final String SCRIPT = WINDOWS ? ".\\run-local.cmd" : "./run-local.sh";
+    /** How the person started this, for the commands in messages. Git Bash does not understand ".\\". */
+    static final String SCRIPT = System.getenv("RUN_LOCAL_SCRIPT") != null ? System.getenv("RUN_LOCAL_SCRIPT")
+            : WINDOWS ? ".\\run-local.cmd" : "./run-local.sh";
 
     static final Path ROOT = Path.of("").toAbsolutePath();
     static final Path HOME = ROOT.resolve(".run-local");
@@ -110,10 +117,6 @@ public class RunLocal {
         }
     }
 
-    static final Download KAFKA = new Download("Kafka 4.1.1",
-            "https://archive.apache.org/dist/kafka/4.1.1/kafka_2.13-4.1.1.tgz", "SHA-512",
-            "eb2433e5330e4915a777fcc47447780e81a5041aacf0f787e5b5d06d767da7d4"
-                    + "84afb9f2ca8651e61769f2256f36967f6481baf17429b289bc2b1e6962640deb");
     static final Download MYSQL_WINDOWS = new Download("MySQL 8.4.13",
             "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip", "SHA-256",
             "b96b13299bd0e74deaf543ae77d7aea5dac57bfae24ae30902d8899912a43382");
@@ -124,6 +127,13 @@ public class RunLocal {
     static final Download PYTHON_WINDOWS = new Download("Python 3.13.17",
             "https://api.nuget.org/v3-flatcontainer/python/3.13.17/python.3.13.17.nupkg", "SHA-256",
             "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5");
+
+    static final Path PROGRAM_FILES = Path.of(variable("ProgramFiles", "C:\\Program Files"));
+    /** Where programs go that were installed without administrator rights. */
+    static final Path PROGRAMS_OF_USER = Path.of(variable("LOCALAPPDATA", System.getProperty("user.home")), "Programs");
+    static final String KAFKA_VERSION = "4.1.1";
+    static final String KAFKA_LOGGING = "-Dlog4j2.configurationFile="
+            + ROOT.resolve("tools/run-local/kafka/log4j2.properties").toUri();
 
     /** Small and fixed, as in docker-compose.yml, because all this runs next to a browser on a laptop. */
     static final List<String> JAVA_OPTIONS = List.of("-Xss512k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
@@ -388,8 +398,7 @@ public class RunLocal {
         say("Programs (nothing is downloaded or started by this command)");
         System.out.println("   Java:   " + System.getProperty("java.version") + ", " + System.getProperty("java.home"));
         nodeFolder(false);
-        System.out.println("   Maven:  " + (installedMaven() ? "found on the PATH"
-                : "not found; the build downloads it once with the Maven wrapper"));
+        mavenFolder();
         if (OWN_MYSQL == null) {
             mysqlHome(false);
         } else {
@@ -497,40 +506,73 @@ public class RunLocal {
         }
     }
 
-    /** An installed MySQL 8, or else a download. Only its programs are used, never its server or data. */
+    /** An installed MySQL 8 or 9, or else a download. Only its programs are used, never its server or data. */
     static Path mysqlHome(boolean download) throws Exception {
         List<Path> places = new ArrayList<>();
         addVariable(places, "MYSQL_HOME");
         onPath("mysqld").ifPresent(file -> places.add(file.getParent().getParent()));
         if (WINDOWS) {
-            places.addAll(folders(Path.of(variable("ProgramFiles", "C:\\Program Files"), "MySQL"),
-                    "MySQL Server 8"));
-            places.add(Path.of("C:\\tools\\mysql\\current"));
+            // The service knows where its program is, wherever that may be.
+            Matcher services = Pattern.compile("(?im)^\\s+ImagePath\\s+REG_\\w+\\s+\"?([^\"\\r\\n]*?(mysqld|mariadbd)\\.exe)").matcher(
+                    output(true, List.of("reg", "query", "HKLM\\SYSTEM\\CurrentControlSet\\Services", "/s", "/v", "ImagePath")));
+            while (services.find()) {
+                places.add(Path.of(services.group(1)).getParent().getParent());
+            }
+            places.addAll(search("mysql"));
         } else {
             for (String brew : List.of("/opt/homebrew/opt", "/usr/local/opt")) {
                 places.add(Path.of(brew, "mysql@8.4"));
                 places.add(Path.of(brew, "mysql@8.0"));
+                places.add(Path.of(brew, "mysql"));
             }
             places.add(Path.of("/usr/local/mysql"));
             places.add(Path.of("/usr"));
         }
-        for (Path home : places) {
-            if (!Files.exists(Path.of(program(home, "mysqld"))) || !Files.exists(Path.of(program(home, "mysql")))
-                    || !Files.exists(Path.of(program(home, "mysqladmin")))) {
+        for (Path home : new LinkedHashSet<>(places)) {
+            if (!Files.exists(Path.of(program(home, "mysqld")))) {
                 continue;
             }
             String version = output(List.of(program(home, "mysqld"), "--no-defaults", "--version"));
-            if (version.contains(" 8.") && !version.contains("MariaDB")) {
-                System.out.println("   MySQL:  found " + version.replaceFirst(".*?(8\\.[0-9.]+).*", "$1") + ", " + home
+            String problem = version.contains("MariaDB") ? "this is MariaDB, not MySQL"
+                    : !version.matches("(?s).* [89]\\.\\d.*") ? "MySQL 8 or 9 is needed, and this says: " + version
+                    : !Files.exists(Path.of(program(home, "mysql"))) || !Files.exists(Path.of(program(home, "mysqladmin")))
+                    ? "mysql or mysqladmin is missing from its bin folder" : "";
+            if (problem.isEmpty()) {
+                System.out.println("   MySQL:  found " + version.replaceFirst("(?s).*? ([89]\\.[0-9.]+).*", "$1") + ", " + home
                         + " (runs as a separate copy on port " + MYSQL_PORT + ")");
                 return home;
             }
+            System.out.println("   MySQL:  skipped " + home + ": " + problem);
         }
         if (!WINDOWS) {
-            throw new Problem("MySQL 8 was not found. Install it (macOS: brew install mysql@8.4, Ubuntu: sudo apt install "
+            throw new Problem("MySQL 8 or 9 was not found. Install it (macOS: brew install mysql@8.4, Ubuntu: sudo apt install "
                     + "mysql-server) and try again.");
         }
+        String server = mysqlServerVersion(3306);
+        if (!server.isEmpty()) {
+            System.out.println("   MySQL:  a server on port 3306 says it is version " + server + ", but its folder was not found.\n"
+                    + "           To see the folder, run this in it: SELECT @@basedir;");
+        }
+        howToPoint("MYSQL_HOME", "C:\\Program Files\\MySQL\\MySQL Server 8.4");
         return downloaded("MySQL:  ", MYSQL_WINDOWS, download);
+    }
+
+    /** What a MySQL server says first to anyone who connects, before any password. Empty if there is none. */
+    static String mysqlServerVersion(int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 1000);
+            socket.setSoTimeout(2000);
+            byte[] greeting = socket.getInputStream().readNBytes(5);
+            StringBuilder version = new StringBuilder();
+            // After the packet's length and number comes protocol 10, then the version up to a zero.
+            for (int c; greeting.length == 5 && greeting[4] == 10 && version.length() < 100
+                    && (c = socket.getInputStream().read()) > 0; ) {
+                version.append((char) c);
+            }
+            return version.toString();
+        } catch (IOException none) {
+            return "";
+        }
     }
 
     // ---------- Kafka ----------
@@ -573,7 +615,7 @@ public class RunLocal {
                 """.formatted(KAFKA_PORT, KAFKA_CONTROLLER_PORT, slashes(data)));
         // Kafka's own Windows scripts fail in folders with a long path or a space, so Java is started directly.
         List<String> kafka = List.of(javaTool("java"), "-Xms64m", "-Xmx256m", "-XX:+UseSerialGC",
-                "-XX:TieredStopAtLevel=1", "-Dlog4j2.configurationFile=" + home.resolve("config/tools-log4j2.yaml").toUri(),
+                "-XX:TieredStopAtLevel=1", KAFKA_LOGGING,
                 "-cp", home.resolve("libs") + File.separator + "*");
         if (!Files.exists(data.resolve("meta.properties"))) {
             ByteBuffer id = ByteBuffer.allocate(16);
@@ -593,36 +635,50 @@ public class RunLocal {
 
     static void createTopics(Path home) throws Exception {
         // Only the last lines matter if it fails, and Kafka's client is talkative.
-        mustWork(ROOT, List.of(javaTool("java"), "-Dlog4j2.configurationFile="
-                + home.resolve("config/tools-log4j2.yaml").toUri(), "-cp", home.resolve("libs") + File.separator + "*",
+        mustWork(ROOT, List.of(javaTool("java"), KAFKA_LOGGING, "-cp", home.resolve("libs") + File.separator + "*",
                 "tools/run-local/CreateTopics.java", kafkaAddress()), "Creating the Kafka topics failed.");
     }
 
-    /** An installed Kafka that supports KRaft as used here, or else a download. */
+    /** An installed Kafka that supports KRaft as used here, or else the libraries of one from the Maven repository. */
     static Path kafkaHome(boolean download) throws Exception {
         List<Path> places = new ArrayList<>();
         addVariable(places, "KAFKA_HOME");
         onPath(WINDOWS ? "kafka-server-start.bat" : "kafka-server-start.sh").ifPresent(file -> places.add(
                 WINDOWS ? file.getParent().getParent().getParent() : file.getParent().getParent()));
-        List<Path> parents = new ArrayList<>(List.of(Path.of(System.getProperty("user.home"))));
-        parents.addAll(WINDOWS ? List.of(Path.of("C:\\"), Path.of("C:\\tools"),
-                Path.of(variable("ProgramFiles", "C:\\Program Files"))) : List.of(Path.of("/opt")));
-        for (Path parent : parents) {
-            places.addAll(folders(parent, "kafka"));
-        }
+        places.addAll(search("kafka"));
         if (!WINDOWS) {
             places.addAll(List.of(Path.of("/opt/homebrew/opt/kafka/libexec"), Path.of("/usr/local/opt/kafka/libexec")));
         }
         for (Path home : places) {
             Optional<Path> client = folders(home.resolve("libs"), "kafka-clients-4.").stream().findFirst();
-            if (client.isPresent() && Files.exists(home.resolve("config/tools-log4j2.yaml"))) {
+            if (client.isPresent()) {
                 System.out.println("   Kafka:  found "
                         + client.get().getFileName().toString().replaceAll("kafka-clients-|\\.jar", "") + ", " + home
                         + (OWN_KAFKA == null ? " (runs as a separate copy on port " + KAFKA_PORT + ")" : ""));
                 return home;
             }
         }
-        return downloaded("Kafka:  ", KAFKA, download);
+        return kafkaFromMaven(download);
+    }
+
+    /** Kafka is a set of Java libraries, which a company's own Maven repository has too. See tools/run-local/kafka/pom.xml. */
+    static Path kafkaFromMaven(boolean download) throws Exception {
+        Path home = TOOLS.resolve("kafka-" + KAFKA_VERSION);
+        if (Files.exists(home)) {
+            System.out.println("   Kafka:  using Kafka " + KAFKA_VERSION + " fetched earlier with Maven");
+        } else if (!download) {
+            System.out.println("   Kafka:  not installed; Maven would fetch Kafka " + KAFKA_VERSION
+                    + " like the other libraries");
+        } else {
+            System.out.println("   Kafka:  not installed, fetching Kafka " + KAFKA_VERSION + " with Maven, about 45 MB");
+            Path unfinished = TOOLS.resolve("unfinished-kafka");
+            deleteTree(unfinished);
+            maven("Fetching Kafka with Maven failed. If your network blocks the public Maven repository, see 'On a company "
+                    + "computer' in RUNNING.md.", "-f", "tools/run-local/kafka/pom.xml",
+                    "org.apache.maven.plugins:maven-dependency-plugin:copy-dependencies");
+            Files.move(unfinished, home);
+        }
+        return home;
     }
 
     // ---------- other programs ----------
@@ -632,7 +688,7 @@ public class RunLocal {
         List<Path> places = new ArrayList<>();
         onPath("node").ifPresent(file -> places.add(file.getParent()));
         if (WINDOWS) {
-            places.add(Path.of(variable("ProgramFiles", "C:\\Program Files"), "nodejs"));
+            places.add(PROGRAM_FILES.resolve("nodejs"));
         }
         for (Path folder : places) {
             Path node = folder.resolve(WINDOWS ? "node.exe" : "node");
@@ -648,11 +704,54 @@ public class RunLocal {
         return downloaded("Node:   ", NODE_WINDOWS, download);
     }
 
-    static boolean installedMaven() throws Exception {
-        Optional<Path> maven = onPath(WINDOWS ? "mvn.cmd" : "mvn");
-        return maven.isPresent() && output(shell("mvn", "-version")).matches(
-                "(?s).*Apache Maven (3\\.9|[4-9]\\.).*");
+    /** Runs the installed Maven, or else the wrapper in this repository, which downloads one. */
+    static void maven(String problem, String... arguments) throws Exception {
+        Optional<Path> folder = mavenFolder();
+        // By name and not by path, because the Command Prompt has trouble with quotes around a path with a space.
+        String program = folder.isPresent() ? "mvn" : WINDOWS ? ".\\mvnw.cmd" : "./mvnw";
+        List<String> command = shell(program, "-B", "-q");
+        command.addAll(List.of(arguments));
+        mustWork(ROOT, folder.orElse(null), command, problem);
     }
+
+    /** The bin folder of an installed Maven. The version is in a file name, so nothing has to be started to know it. */
+    static Optional<Path> mavenFolder() {
+        if (mavenFolder != null) {
+            return mavenFolder;
+        }
+        String program = WINDOWS ? "mvn.cmd" : "mvn";
+        List<Path> places = new ArrayList<>();
+        addVariable(places, "MAVEN_HOME");
+        addVariable(places, "M2_HOME");
+        onPath(program).ifPresent(file -> places.add(file.getParent().getParent()));
+        places.addAll(search("apache-maven", "apache maven", "maven"));
+        if (WINDOWS) {
+            // IntelliJ IDEA has a complete Maven inside.
+            for (Path parent : List.of(PROGRAM_FILES.resolve("JetBrains"), PROGRAMS_OF_USER)) {
+                folders(parent, "IntelliJ").forEach(idea -> places.add(idea.resolve("plugins/maven/lib/maven3")));
+            }
+        }
+        mavenFolder = Optional.empty();
+        for (Path home : new LinkedHashSet<>(places)) {
+            String version = folders(home.resolve("lib"), "maven-core-").stream().findFirst()
+                    .map(file -> file.getFileName().toString().replaceAll("maven-core-|\\.jar", "")).orElse("");
+            if (version.isEmpty() || !Files.exists(home.resolve("bin").resolve(program))) {
+                continue;
+            }
+            // Spring Boot needs 3.6.3.
+            if (version.matches("(3\\.6\\.[3-9]|3\\.[89]|[4-9]\\.).*")) {
+                System.out.println("   Maven:  found " + version + ", " + home);
+                mavenFolder = Optional.of(home.resolve("bin"));
+                return mavenFolder;
+            }
+            System.out.println("   Maven:  skipped " + version + " in " + home + ", because 3.6.3 or newer is needed");
+        }
+        System.out.println("   Maven:  not found; the Maven wrapper would download it for the build");
+        howToPoint("MAVEN_HOME", "C:\\apache-maven-3.9.11");
+        return mavenFolder;
+    }
+
+    private static Optional<Path> mavenFolder;
 
     /** "python3" and "python" on Windows can be stubs that open the Microsoft Store, so each has to prove it runs. */
     static List<String> python(boolean download) throws Exception {
@@ -672,6 +771,10 @@ public class RunLocal {
 
     /** What a program prints, or nothing if it does not exist, fails or hangs. */
     static String output(List<String> command) throws Exception {
+        return output(false, command);
+    }
+
+    static String output(boolean evenIfItFails, List<String> command) throws Exception {
         try {
             Path answer = Files.createTempFile("run-local", ".txt");
             Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -683,7 +786,7 @@ public class RunLocal {
             }
             String text = new String(Files.readAllBytes(answer), StandardCharsets.UTF_8).trim();
             Files.deleteIfExists(answer);
-            return ended && process.exitValue() == 0 ? text : "";
+            return ended && (evenIfItFails || process.exitValue() == 0) ? text : "";
         } catch (IOException notInstalled) {
             return "";
         }
@@ -691,7 +794,7 @@ public class RunLocal {
 
     static Optional<Path> onPath(String name) {
         String file = WINDOWS && !name.contains(".") ? name + ".exe" : name;
-        for (String folder : variable("PATH", "").split(File.pathSeparator)) {
+        for (String folder : searchPath().split(File.pathSeparator)) {
             try {
                 Path candidate = Path.of(folder.replace("\"", "")).resolve(file);
                 if (!folder.isBlank() && Files.isRegularFile(candidate)) {
@@ -704,6 +807,71 @@ public class RunLocal {
         return Optional.empty();
     }
 
+    /** The PATH of this window, then the one in Windows' settings, which is newer if the window was open for a while. */
+    static String searchPath() {
+        if (searchPath == null) {
+            searchPath = variable("PATH", "");
+            for (String key : WINDOWS ? List.of("HKCU\\Environment",
+                    "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment") : List.<String>of()) {
+                try {
+                    Matcher path = Pattern.compile("REG_\\w+\\s+(.*)").matcher(
+                            output(List.of("reg", "query", key, "/v", "Path")));
+                    if (path.find()) {
+                        searchPath += File.pathSeparator + Pattern.compile("%([^%]+)%").matcher(path.group(1).trim())
+                                .replaceAll(name -> Matcher.quoteReplacement(variable(name.group(1), "")));
+                    }
+                } catch (Exception unknown) {
+                    // The PATH of this window has to do.
+                }
+            }
+        }
+        return searchPath;
+    }
+
+    private static String searchPath;
+
+    /** Folders with a name that starts like this, and the folders in them, in the places where people put programs. */
+    static List<Path> search(String... names) {
+        Path user = Path.of(System.getProperty("user.home"));
+        List<Path> parents = new ArrayList<>();
+        if (WINDOWS) {
+            parents.addAll(List.of(PROGRAM_FILES, Path.of(variable("ProgramFiles(x86)", "C:\\Program Files (x86)")),
+                    PROGRAMS_OF_USER, PROGRAMS_OF_USER.getParent(), Path.of("C:\\tools"),
+                    Path.of("C:\\ProgramData\\chocolatey\\lib"), Path.of("C:\\wamp64\\bin"), Path.of("C:\\laragon\\bin"),
+                    Path.of("C:\\"), Path.of("D:\\"), Path.of("E:\\"), user.resolve("scoop/apps")));
+        } else {
+            parents.add(Path.of("/opt"));
+        }
+        parents.add(user);
+        for (String folder : List.of("tools", "Tools", "Downloads", "Documents", "Desktop")) {
+            parents.add(user.resolve(folder));
+        }
+        // Next to this repository, or higher up.
+        for (Path parent = ROOT.getParent(); parent != null; parent = parent.getParent()) {
+            parents.add(parent);
+        }
+        List<Path> found = new ArrayList<>();
+        for (Path parent : new LinkedHashSet<>(parents)) {
+            for (String name : names) {
+                for (Path folder : folders(parent, name)) {
+                    found.add(folder);
+                    found.addAll(folders(folder, ""));
+                }
+            }
+        }
+        return found;
+    }
+
+    static void howToPoint(String variable, String example) {
+        if (WINDOWS) {
+            System.out.println("           Looked in " + variable + ", the PATH, Program Files, C:\\, D:\\, E:\\, C:\\tools, your user folder,\n"
+                    + "           its Downloads, Documents and Desktop, and next to this repository. If it is elsewhere, set its\n"
+                    + "           folder and try again:\n"
+                    + "               PowerShell:  $env:" + variable + " = \"" + example + "\"\n"
+                    + "               Git Bash:    export " + variable + "='" + example + "'");
+        }
+    }
+
     static String variable(String name, String otherwise) {
         String value = System.getenv(name);
         return value == null ? otherwise : value;
@@ -712,14 +880,19 @@ public class RunLocal {
     static void addVariable(List<Path> places, String name) {
         String value = System.getenv(name);
         if (value != null && !value.isBlank()) {
-            places.add(Path.of(value.replace("\"", "")));
+            // Also right if it names the bin folder or the program itself.
+            Path place = Path.of(value.trim().replace("\"", ""));
+            for (int i = 0; i < 3 && place != null; i++, place = place.getParent()) {
+                places.add(place);
+            }
         }
     }
 
     /** What is in a folder with a name that starts like this, newest version first. Empty if the folder is missing. */
     static List<Path> folders(Path parent, String start) {
         try (Stream<Path> children = Files.list(parent)) {
-            return children.filter(child -> child.getFileName().toString().startsWith(start))
+            return children.filter(child -> child.getFileName().toString().toLowerCase(Locale.ROOT)
+                            .startsWith(start.toLowerCase(Locale.ROOT)))
                     .sorted(Comparator.reverseOrder()).toList();
         } catch (IOException missing) {
             return List.of();
@@ -740,7 +913,7 @@ public class RunLocal {
     /** The unpacked folder of a download in .run-local/tools, downloaded now if needed and wanted. */
     static Path downloaded(String title, Download what, boolean download) throws Exception {
         String file = what.url().substring(what.url().lastIndexOf('/') + 1);
-        Path folder = TOOLS.resolve(file.replaceFirst("\\.(zip|tgz|nupkg)$", ""));
+        Path folder = TOOLS.resolve(file.replaceFirst("\\.(zip|nupkg)$", ""));
         if (Files.exists(folder)) {
             System.out.println("   " + title + "using the earlier download of " + what.name());
             return content(folder);
@@ -752,28 +925,22 @@ public class RunLocal {
         System.out.println("   " + title + "not found, downloading " + what.name() + " from " + what.url());
         Files.createDirectories(TOOLS);
         Path archive = TOOLS.resolve(file);
-        MessageDigest digest = MessageDigest.getInstance(what.algorithm());
-        try (InputStream in = open(what); OutputStream out = Files.newOutputStream(archive)) {
-            long done = 0;
-            long shown = -1;
-            byte[] buffer = new byte[1 << 16];
-            for (int count = in.read(buffer); count >= 0; count = in.read(buffer)) {
-                out.write(buffer, 0, count);
-                digest.update(buffer, 0, count);
-                done += count;
-                if (done >> 20 != shown) {
-                    shown = done >> 20;
-                    System.out.printf("\r      %d MB", shown);
-                    System.out.flush();
-                }
-            }
+        try {
+            fetch(what.url(), archive);
         } catch (IOException e) {
-            Files.deleteIfExists(archive);
-            throw new Problem("Downloading " + what.name() + " failed: " + e + "\nCheck the internet connection (VPN, proxy) "
-                    + "and try again, or install it yourself; see RUNNING.md.");
+            try {
+                if (what.laterUrl().equals(what.url())) {
+                    throw e;
+                }
+                fetch(what.laterUrl(), archive);
+            } catch (IOException again) {
+                Files.deleteIfExists(archive);
+                throw new Problem("Downloading " + what.name() + " failed: " + again.getMessage() + "\nCheck the internet "
+                        + "connection (VPN, proxy) and try again. If your network blocks it, install the program "
+                        + "yourself; see RUNNING.md.");
+            }
         }
-        System.out.println();
-        if (!HexFormat.of().formatHex(digest.digest()).equals(what.hash())) {
+        if (!hash(archive, what.algorithm()).equals(what.hash())) {
             Files.delete(archive);
             throw new Problem("The download of " + what.name() + " is damaged or not the expected file. Try again.");
         }
@@ -797,20 +964,65 @@ public class RunLocal {
         return content(folder);
     }
 
-    static InputStream open(Download what) throws IOException {
-        try {
-            return open(what.url());
-        } catch (FileNotFoundException moved) {
-            return open(what.laterUrl());
+    /**
+     * On Windows this uses Windows' own curl, which trusts the same certificates as the browser. Company networks often
+     * use their own certificate, which Java does not know, and block the servers that say whether a certificate was
+     * withdrawn. The options are explained in run-local.cmd. The file's hash is checked afterwards.
+     */
+    static void fetch(String url, Path file) throws Exception {
+        if (WINDOWS) {
+            String curl = Path.of(System.getenv("SystemRoot"), "System32", "curl.exe").toString();
+            for (String option : List.of("--ssl-revoke-best-effort", "--ssl-no-revoke")) {
+                if (run(ROOT, List.of(curl, "--fail", "--location", option, "--output", file.toString(), url)) == 0) {
+                    return;
+                }
+            }
+            throw new IOException("curl could not download " + url + " (its message is above)");
         }
-    }
-
-    static InputStream open(String url) throws IOException {
         URLConnection connection = URI.create(url).toURL().openConnection();
         connection.setConnectTimeout(30_000);
         connection.setReadTimeout(60_000);
-        return connection.getInputStream();
+        try (InputStream in = connection.getInputStream()) {
+            Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
+
+    static String hash(Path file, String algorithm) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance(algorithm);
+        try (InputStream in = new DigestInputStream(Files.newInputStream(file), digest)) {
+            in.transferTo(OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /**
+     * Makes Maven and npm trust the certificates Windows trusts, for company networks that use their own. Maven only
+     * gets this when Java's own list is not enough: Windows' list can lack public certificates it has not needed yet.
+     */
+    static void trustWindowsCertificates(Map<String, String> environment) {
+        environment.put("NODE_USE_SYSTEM_CA", "1");
+        if (mavenNeedsWindowsCertificates == null) {
+            mavenNeedsWindowsCertificates = false;
+            try {
+                URLConnection connection = URI.create("https://repo.maven.apache.org/maven2/").toURL().openConnection();
+                connection.setConnectTimeout(15_000);
+                connection.setReadTimeout(15_000);
+                connection.connect();
+            } catch (SSLException unknownCertificate) {
+                System.out.println("   This network uses its own certificate, so Maven will use the ones Windows trusts");
+                mavenNeedsWindowsCertificates = true;
+            } catch (IOException blocked) {
+                // Maven can then only use a company's own repository, whose certificate Windows is most likely to know.
+                mavenNeedsWindowsCertificates = true;
+            }
+        }
+        if (mavenNeedsWindowsCertificates && !environment.getOrDefault("MAVEN_OPTS", "").contains("trustStore")) {
+            environment.merge("MAVEN_OPTS", "-Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT",
+                    (own, ours) -> own + " " + ours);
+        }
+    }
+
+    private static Boolean mavenNeedsWindowsCertificates;
 
     /** Most archives hold one folder with everything in it. */
     static Path content(Path folder) throws IOException {
@@ -866,10 +1078,7 @@ public class RunLocal {
         mustWork(FRONTEND, node, shell("npm", "run", "build"), "Building the portal failed.");
 
         say("Building the services with Maven (2 of 3). The first time downloads libraries, which can take 5 minutes");
-        String maven = installedMaven() ? "mvn" : WINDOWS ? ".\\mvnw.cmd" : "./mvnw";
-        System.out.println("   Maven:  " + (maven.startsWith(".") ? "not found, using the Maven wrapper" : "found on the PATH"));
-        mustWork(ROOT, shell(maven, "-B", "-q", "-DskipTests",
-                "package"), "Building the services failed.");
+        maven("Building the services failed.", "-DskipTests", "package");
 
         say("Putting the parts together (3 of 3)");
         assemble();
@@ -942,6 +1151,10 @@ public class RunLocal {
         Map<String, String> environment = builder.environment();
         // Maven uses JAVA_HOME, which may point to an older Java than the one running this.
         environment.put("JAVA_HOME", System.getProperty("java.home"));
+        // Maven and npm, the only programs started through shell().
+        if (WINDOWS && command.get(0).equals("cmd")) {
+            trustWindowsCertificates(environment);
+        }
         if (firstOnPath != null) {
             // Windows calls it "Path", and this map would accept both names.
             String path = environment.keySet().stream().filter("PATH"::equalsIgnoreCase).findFirst().orElse("PATH");

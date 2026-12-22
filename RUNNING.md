@@ -121,14 +121,56 @@ the gateway and the portal. Together they use about 1.3 GB of memory. You don't 
 It looks for these programs first and uses the ones it finds. It downloads only what is missing, into the folder
 `.run-local` in this repository, and installs nothing in Windows.
 
-| Program | Where it looks | If it is missing or too old |
+| Program | Also looks here | If it is missing or too old |
 |---|---|---|
-| Java 21 or newer, the full JDK | `JAVA_HOME`, the PATH, the usual folders in `Program Files` | Downloads Eclipse Temurin 21 |
-| Node 20.19 or newer | The PATH, `Program Files\nodejs` | Downloads Node 22 |
-| Maven 3.9 or newer | The PATH | The Maven wrapper in this repository downloads it |
-| MySQL 8 | `MYSQL_HOME`, the PATH, `Program Files\MySQL`, `C:\tools\mysql\current` | Downloads MySQL 8.4 |
-| Kafka 4 | `KAFKA_HOME`, the PATH, folders named `kafka...` in `C:\`, `C:\tools`, `Program Files` and your user folder | Downloads Kafka 4.1.1 |
-| Python 3.9 or newer, for `demo-data` only | `py`, `python3`, `python` | Downloads Python 3.13 |
+| Java 21 or newer, the full JDK | `JAVA_HOME` | Downloads Eclipse Temurin 21 |
+| Node 20.19 or newer | | Downloads Node 22 |
+| Maven 3.6.3 or newer | `MAVEN_HOME`, and inside IntelliJ IDEA | The Maven wrapper in this repository downloads it |
+| MySQL 8 or 9, not MariaDB | `MYSQL_HOME`, and the MySQL service in Windows | Downloads MySQL 8.4 |
+| Kafka 4 | `KAFKA_HOME` | Maven fetches Kafka 4.1.1, as it does the other libraries |
+| Python 3.9 or newer, for `demo-data` only | | Downloads Python 3.13 |
+
+**You don't have to change the PATH.** It looks there and in `Program Files`. For Maven, MySQL and Kafka it also looks in
+`C:\`, `D:\`, `E:\`, `C:\tools`, your user folder with its Downloads, Documents and Desktop, and next to this repository.
+If a program is somewhere else, set its variable to the program's main folder. In PowerShell:
+`$env:MAVEN_HOME = "D:\programs\maven"`. In Git Bash: `export MAVEN_HOME='D:\programs\maven'`.
+
+#### On a company computer where downloads are blocked
+
+Install these from the company's software portal. With all of them present, the script downloads no programs. Kafka does
+not have to be in the portal: Kafka is a set of Java libraries, and Maven fetches them (43 MB).
+
+| Program | What to pick |
+|---|---|
+| Java 21 | The full JDK, not a JRE |
+| Maven 3.9 | The zip file is fine, unpacked in one of the places above |
+| Node 22 | The normal installer, which includes npm |
+| MySQL Server 8 or 9 | The server, not only Workbench. No database has to be set up |
+| Python 3.9 or newer | For `demo-data` only; add it to the PATH |
+
+The first start also downloads libraries with Maven and npm. If the public sites are blocked, ask IT for:
+
+1. The address of the company's **Maven repository** (often Artifactory or Nexus) that includes Maven Central, and whether
+   it needs a sign-in. For Kafka it must offer `org.apache.kafka:kafka_2.13:4.1.1`.
+2. The address of the company's **npm registry** that includes the packages of registry.npmjs.org.
+
+Then set them once. For npm: `npm config set registry <address>`. For Maven, put this in the file `.m2\settings.xml` in your
+user folder. If that file already exists, the computer may be set up already, so try without changing it first.
+
+```xml
+<settings>
+  <mirrors><mirror>
+    <id>company</id><mirrorOf>*</mirrorOf><url>ADDRESS</url>
+  </mirror></mirrors>
+  <!-- Only if the repository needs a sign-in. -->
+  <servers><server>
+    <id>company</id><username>USER</username><password>ACCESS TOKEN</password>
+  </server></servers>
+</settings>
+```
+
+If Maven then says `PKIX path building failed`, let it use the certificates Windows trusts, in PowerShell:
+`$env:MAVEN_OPTS = "-Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT"`
 
 If you already have MySQL or Kafka, only the installed program is used. It runs as a **separate copy with its own data and
 port** (MySQL 3307, Kafka 9094), so your own server can keep running and your databases and topics are not touched.
@@ -171,8 +213,9 @@ the computer.
 | `.\run-local.cmd reset` | Stop everything and delete this system's own data. Downloads are kept |
 | `.\run-local.cmd build` | Build again, even if nothing changed |
 
-The commands are the same in PowerShell and the Command Prompt. On macOS and Linux use `./run-local.sh`; there it downloads
-only Kafka, so install Java, Node, MySQL 8 and Python yourself.
+The commands are the same in PowerShell and the Command Prompt. In **Git Bash** use `./run-local.sh`, which starts the same
+script: Git Bash does not understand `.\`. On macOS and Linux use `./run-local.sh` too; install Java, Node,
+MySQL 8 and Python yourself there.
 
 ### Use a server you run yourself
 
@@ -204,6 +247,9 @@ The script never starts or stops these servers, and `reset` does not delete thei
   to 8086, 8088, 8761, 9094 and 9095.
 - **"MySQL could not create its data folder"**: MySQL needs the Microsoft Visual C++ runtime, which most computers have. Install
   it with `winget install Microsoft.VCRedist.2015+.x64` and try again.
+- **`CRYPT_E_NO_REVOCATION_CHECK`, or `PKIX path building failed`**: company networks cause these. The script works around both:
+  if Windows can't ask whether a certificate was withdrawn, it goes on without that answer, and it lets Maven and Node use the
+  certificates Windows trusts. If you still see one of them, get the newest version of this repository.
 - **A download fails**: run the same command again. If a company network blocks it, install the program yourself, for example
   `winget install EclipseAdoptium.Temurin.21.JDK`, `winget install OpenJS.NodeJS.LTS` or
   `winget install Python.Python.3.13`, and open a new window.

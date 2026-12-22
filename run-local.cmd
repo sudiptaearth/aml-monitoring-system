@@ -22,8 +22,15 @@ for /d %%D in ("%ProgramFiles%\Eclipse Adoptium\jdk*" "%ProgramFiles%\Java\jdk*"
 echo Java 21 or newer was not found. Downloading Eclipse Temurin 21, about 200 MB, for this folder only.
 echo From https://api.adoptium.net
 if not exist .run-local\jdk mkdir .run-local\jdk
-"%SystemRoot%\System32\curl.exe" --fail --location --output .run-local\jdk.zip https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse
+set "JDK_URL=https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse"
+rem Company networks often block the servers that say whether a certificate was withdrawn, and curl then gives up. The
+rem first try accepts a missing answer. The second, for an older curl, does not ask. Both still check the certificate.
+"%SystemRoot%\System32\curl.exe" --fail --location --ssl-revoke-best-effort --output .run-local\jdk.zip %JDK_URL%
+if not errorlevel 1 goto unpack_java
+echo That did not work. Trying once more without asking whether the certificate was withdrawn.
+"%SystemRoot%\System32\curl.exe" --fail --location --ssl-no-revoke --output .run-local\jdk.zip %JDK_URL%
 if errorlevel 1 goto no_java
+:unpack_java
 "%SystemRoot%\System32\tar.exe" -xf .run-local\jdk.zip -C .run-local\jdk
 if errorlevel 1 goto no_java
 del .run-local\jdk.zip
@@ -33,7 +40,7 @@ if not errorlevel 1 goto run
 :no_java
 echo ERROR: Java 21 could not be downloaded. Install it with
 echo     winget install EclipseAdoptium.Temurin.21.JDK
-echo then open a new window and try again.
+echo then open a new window and try again. Without winget: unpack a JDK 21 zip file into the folder .run-local\jdk
 exit /b 1
 
 :run
