@@ -1,0 +1,6 @@
+# Text files keep Unix line endings on every system. With Windows line endings, run.sh, mvnw and the scripts that run
+# inside the containers would not start.
+* text=auto eol=lf
+
+# Windows scripts are stored with Windows line endings, exactly as committed.
+*.cmd -text

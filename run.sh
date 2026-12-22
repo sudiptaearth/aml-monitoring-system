@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# FD-AML one-command runner. Usage: ./run.sh [up|down|reset|status|logs <service>|test]
+# FD-AML one-command runner. Usage: ./run.sh [up|demo-data|down|reset|status|diagnose|logs <service>|test]
+# Works on macOS, Linux and Windows (WSL2, Git Bash, or run.cmd from PowerShell and the Command Prompt).
 #   up      build the jars and start the whole stack in Docker (default)
+#   demo-data  send the made-up demo transactions to the running system (extra options go to the generator)
 #   down    stop the stack (keeps the database)
 #   reset   stop the stack and delete its data volumes (fresh database next time)
 #   status  show container health
@@ -15,6 +17,17 @@ cd "$(dirname "$0")"
 
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+case "$(uname -s)" in
+  Darwin) OS=mac ;;
+  MINGW*|MSYS*|CYGWIN*) OS=windows ;;  # Git Bash
+  *) OS=linux ;;                       # includes Ubuntu under WSL2
+esac
+
+# Git Bash rewrites arguments that look like Unix paths before it starts a Windows program: "-w /src" would reach
+# Docker as "-w C:/Program Files/Git/src". These two turn that off and pass folders in the form Docker Desktop reads.
+docker_run() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm "$@"; }
+host_path() { if [ "$OS" = windows ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
 # Make the Docker CLI find Docker Desktop's helpers (credential helper, compose) by absolute path.
 # Go-based tools refuse helpers found through relative PATH entries such as "." ("resolves to executable in
@@ -70,6 +83,7 @@ find_compose() {
   elif command -v docker-compose >/dev/null 2>&1 && docker-compose version >/dev/null 2>&1; then
     COMPOSE=(docker-compose)
   else
+    [ "$OS" = mac ] || die 'Docker Compose is not available ("docker compose" does not work). On Windows, start Docker Desktop and, for WSL2, turn on Settings > Resources > WSL integration for your Ubuntu. On Linux, install the Docker Compose plugin.'
     cat >&2 <<MSG
 
 ERROR: Docker Compose is not available ("docker compose" does not work).
@@ -124,7 +138,7 @@ build_once() {
   else
     mkdir -p "$HOME/.m2"
     # shellcheck disable=SC2086
-    docker run --rm -v "$PWD":/src -v "$HOME/.m2":/root/.m2 -w /src \
+    docker_run -v "$(host_path "$PWD"):/src" -v "$(host_path "$HOME/.m2"):/root/.m2" -w /src \
       maven:3.9-eclipse-temurin-21 mvn -B -q -DskipTests ${settings} "${MVN_NET_OPTS[@]}" package
   fi
 }
@@ -253,7 +267,7 @@ mysql_report() {
   if command -v lsof >/dev/null 2>&1; then
     local holders
     holders=$(lsof -nP -iTCP:"${MYSQL_PORT:-3306}" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 && $1 !~ /docker|vpnkit|com.docke/ {print $1" (pid "$2")"}' | sort -u) || true
-    [ -n "$holders" ] && echo "   WARNING: port ${MYSQL_PORT:-3306} is already used on this Mac by: $holders  "
+    [ -n "$holders" ] && echo "   WARNING: port ${MYSQL_PORT:-3306} is already used on this computer by: $holders  "
   fi
   inspect_service mysql
   say "Last 80 MySQL log lines"
@@ -341,7 +355,8 @@ diagnose() {
 docker_stuck_help() {
   cat <<MSG
    This often means Docker Desktop is short of memory. Quit other large apps, check that Docker Desktop >
-   Settings > Resources > Memory is at least $NEEDS_GB GB, restart Docker Desktop, then run ./run.sh again.
+   Settings > Resources > Memory is at least $NEEDS_GB GB (on Windows, see "Memory on Windows" in RUNNING.md), restart
+   Docker Desktop, then run ./run.sh again.
    Your data is kept.
 MSG
 }
@@ -383,6 +398,23 @@ wait_healthy() {
   die "Not healthy after $((HEALTHY_TIMEOUT / 60)) min: $(echo $bad). See run-diagnose.txt (in this folder) for details."
 }
 
+# Sends the demo transactions with the Python on this computer or, without one, with Python in Docker. On Windows
+# "python3" can be a stub that only opens the Microsoft Store, so each candidate has to prove that it runs.
+demo_data() {
+  local gateway_port=${GATEWAY_PORT:-8080} script=tools/demo-data/generate_transactions.py py
+  for py in python3 python py; do
+    if "$py" -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+      "$py" "$script" --base-url "http://localhost:$gateway_port" "$@"
+      return
+    fi
+  done
+  say "Python 3.9 or newer not found, so running the generator in Docker"
+  need_docker
+  docker_run --add-host host.docker.internal:host-gateway -v "$(host_path "$PWD/tools/demo-data"):/app:ro" \
+    python:3.13-alpine python /app/generate_transactions.py \
+    --base-url "http://host.docker.internal:$gateway_port" "$@"
+}
+
 # Says how much memory Docker has, and warns when it is probably too little.
 check_memory() {
   local mem
@@ -395,7 +427,8 @@ check_memory() {
     *MiB) ;;
     *) return 0 ;;
   esac
-  echo "   WARNING: this may be too little. Set it to at least $NEEDS_GB GB in Docker Desktop > Settings > Resources."
+  echo "   WARNING: this may be too little. Set it to at least $NEEDS_GB GB in Docker Desktop > Settings > Resources"
+  echo "   (on Windows, see \"Memory on Windows\" in RUNNING.md)."
 }
 
 cmd=${1:-up}
@@ -416,9 +449,11 @@ case "$cmd" in
     Gateway:  http://localhost:8080/actuator/health
     Eureka:   http://localhost:8761
 
+  Load the demo transactions with: ./run.sh demo-data
   See RUNNING.md for what to try in this build. Stop with: ./run.sh down
 MSG
     ;;
+  demo-data) shift; demo_data "$@" ;;
   down)   need_docker; COMPOSE_PROFILES=separate dc down ;;
   reset)  need_docker; COMPOSE_PROFILES=separate dc down -v --remove-orphans; say "Removed containers and data volumes. Start again with: ./run.sh" ;;
   status)
@@ -439,9 +474,9 @@ MSG
       dc logs -f --tail=200 "$svc"
     fi ;;
   test)
-    java_ok || die "Tests need Java 21 locally (brew install --cask temurin@21)."
+    java_ok || die "Tests need Java 21 on this computer. See One-time setup in RUNNING.md."
     say "Backend tests"; ./mvnw -B -q verify
     say "Frontend tests"; (cd frontend-react && npm ci && npm test)
     ;;
-  *) die "Unknown command '$cmd'. Use: up | down | reset | status | diagnose | logs <service> | test" ;;
+  *) die "Unknown command '$cmd'. Use: up | demo-data | down | reset | status | diagnose | logs <service> | test" ;;
 esac

@@ -1,4 +1,4 @@
-# Optional: expose MySQL on the Mac (for a SQL client). Not used by ./run.sh.
+# Optional: expose MySQL on your computer (for a SQL client). Not used by ./run.sh.
 services:
   mysql:
     ports: ["${MYSQL_PORT:-3306}:3306"]

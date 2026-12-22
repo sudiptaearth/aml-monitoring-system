@@ -12,8 +12,10 @@ See the main flow, from a transaction to a closed case:
 
 ## Quick start
 ```sh
-./run.sh          # build and start everything in Docker
+./run.sh          # build and start everything in Docker (macOS, Linux, WSL2 or Git Bash)
 ```
+On Windows, use `.\run.cmd` in PowerShell or the Command Prompt.
+
 Then open http://localhost:3000. Prerequisites, commands and what to expect: **[RUNNING.md](RUNNING.md)**.
 
 ## Layout
@@ -29,5 +31,5 @@ Then open http://localhost:3000. Prerequisites, commands and what to expect: **[
 | `Jenkinsfile`, `.github/workflows/` | CI |
 
 ## Development
-- Backend tests: `./mvnw verify`
-- Frontend: `cd frontend-react && npm install && npm run dev` (proxies `/api` to http://localhost:8080)
+- Backend tests: `./mvnw verify` (in PowerShell `.\mvnw.cmd verify`)
+- Frontend: in `frontend-react/`, run `npm install`, then `npm run dev` (proxies `/api` to http://localhost:8080)

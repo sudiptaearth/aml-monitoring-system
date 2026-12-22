@@ -1,4 +1,4 @@
-# Running FD-AML on your Mac
+# Running FD-AML on macOS, Windows or Linux
 
 How to set up, start and troubleshoot the system.
 
@@ -6,19 +6,57 @@ How to set up, start and troubleshoot the system.
 
 1. **Docker Desktop** (required): https://www.docker.com/products/docker-desktop/ — start it. The stack needs
    about 1.5 GB of memory in 6 containers, so Docker Desktop's usual 4 GB (Settings > Resources) is enough.
-2. **Java 21** (recommended, for faster builds and for running tests): `brew install --cask temurin@21`.
-   Without it, `./run.sh` builds inside a Maven container instead.
-3. **Node 22** (only for the frontend dev server and frontend tests): `brew install node@22`.
+2. **Java 21** (recommended, for faster builds and for running tests). Without it, `./run.sh` builds inside a Maven
+   container instead.
+3. **Node 22** (only for the frontend dev server and frontend tests).
 
-Maven itself is not needed: the repo ships the Maven wrapper (`./mvnw`).
+| | macOS | Windows (PowerShell) | Ubuntu, also under WSL2 |
+|---|---|---|---|
+| Java 21 | `brew install --cask temurin@21` | `winget install EclipseAdoptium.Temurin.21.JDK` | `sudo apt install openjdk-21-jdk` |
+| Node 22 | `brew install node@22` | Installer from https://nodejs.org | Follow https://nodejs.org/en/download |
+
+Maven itself is not needed: the repo ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows).
+
+### On Windows
+
+Install Docker Desktop with its WSL2 engine (the default) and [Git for Windows](https://git-scm.com/download/win), which
+includes Git Bash. Then choose one way and stay with it:
+
+| Where | How to run the commands on this page |
+|---|---|
+| **PowerShell or Command Prompt** | Type `.\run.cmd` instead of `./run.sh`, for example `.\run.cmd status`. It runs `run.sh` with Git Bash. |
+| **Git Bash** | As written: `./run.sh` |
+| **Ubuntu under WSL2** | As written: `./run.sh`. First turn on Docker Desktop > Settings > Resources > WSL integration for your Ubuntu, and clone the repo inside Ubuntu (for example in `~/code`, not under `/mnt/c`), which is much faster. |
+
+Settings in front of a command, such as `SEPARATE=1 ./run.sh`, work in Git Bash and Ubuntu. In PowerShell, set them first
+and clear them afterwards:
+
+```powershell
+$env:SEPARATE = "1"
+.\run.cmd
+Remove-Item Env:SEPARATE
+```
+
+**Memory on Windows:** with the WSL2 engine, Docker Desktop has no memory slider and can use up to half of the computer's
+memory. That is enough on a computer with 8 GB or more. To change it, put this in the file `.wslconfig` in your Windows
+user folder, run `wsl --shutdown`, then start Docker Desktop again:
+
+```ini
+[wsl2]
+memory=6GB
+```
+
+If you cloned the repo before it had a `.gitattributes` file, clone it again: older copies can have Windows line endings,
+which stop `run.sh` from starting.
 
 ## Everyday commands
 
-Run these from `/Users/sudipta/Code/2026/AML/aml-monitoring-system`:
+Run these from the repository folder. In PowerShell, type `.\run.cmd` instead of `./run.sh`.
 
 | Command | What it does |
 |---|---|
 | `./run.sh` | Build the jars and start everything in Docker, then wait until all containers are healthy |
+| `./run.sh demo-data` | Load about 5,000 made-up transactions into the running system |
 | `./run.sh status` | Show each container and its health |
 | `./run.sh diagnose` | Show any container that isn't healthy, with its last 40 log lines |
 | `./run.sh logs identity-service` | Follow one service's logs |
@@ -51,10 +89,9 @@ Measured with the same programs and settings outside Docker, so expect somewhat 
 ## Start it
 
 ```sh
-cd /Users/sudipta/Code/2026/AML/aml-monitoring-system
-./run.sh reset                                       # optional: wipes old demo data so the numbers below match
+./run.sh reset         # optional: wipes old demo data so the numbers in the walkthrough match
 ./run.sh
-python3 tools/demo-data/generate_transactions.py     # about 5,000 made-up transactions, under a minute
+./run.sh demo-data     # about 5,000 made-up transactions, under a minute
 ```
 
 Wait until `./run.sh` says **"FD-AML is running"** before you start the generator. The first start can take 10 minutes on
@@ -67,9 +104,8 @@ all merged into it. They share its containers, so running `./run.sh` in one of t
 The generator ends with `created 5000`, `quarantined 50` (the 50 are broken on purpose). Give the alerts another
 minute, then open **http://localhost:3000**. Every user's password is `Demo@2026!`.
 
-No Python 3 on the Mac? Run the generator in Docker:
-`docker run --rm -v "$PWD/tools/demo-data:/app:ro" python:3.13-alpine python /app/generate_transactions.py
---base-url http://host.docker.internal:8080`.
+`demo-data` uses Python 3.9 or newer if you have it, and otherwise runs the generator in Docker. Options go straight to
+the generator, for example `./run.sh demo-data --help`.
 
 ## The walkthrough
 
@@ -112,16 +148,16 @@ Known limits:
   there first for the cause. `./run.sh diagnose` prints the same at any time.
 
   What the compose file already does about it: MySQL runs from a small image with the schema script baked in
-  (no folder shared from your Mac), it no longer publishes port 3306 on the Mac (the services reach it inside
+  (no folder shared from your computer), it no longer publishes port 3306 on your computer (the services reach it inside
   Docker; for a SQL client use `docker compose -f docker-compose.yml -f docker-compose.mysql-port.yml up -d mysql`),
   it has a normal open-files limit, and it gets 2 minutes for its first start. If Docker itself seems stuck
-  (even `docker ps` hangs), quit Docker Desktop from the menu bar, start it again, then run the two commands above.
+  (even `docker ps` hangs), quit Docker Desktop from the menu bar (on Windows, the system tray), start it again, then run the two commands above.
 
 - **`./run.sh diagnose` says `format value ... could not be parsed`** — fixed: `run.sh` no longer uses
   `docker compose ps --format`, which some Compose versions reject. Sync and run it again.
 
 - **`error getting credentials - err: docker-credential-desktop resolves to executable in current directory`** —
-  Docker can't find its credential helper by an absolute path. `./run.sh` now works around it for the run (it puts
+  seen on macOS. Docker can't find its credential helper by an absolute path. `./run.sh` now works around it for the run (it puts
   Docker Desktop's `bin` folder first on PATH and, if needed, uses a temporary Docker config). To fix it for good,
   add this line to `~/.zshrc`, then open a new terminal:
 
@@ -140,8 +176,8 @@ Known limits:
   MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2 ./run.sh
   ```
 
-- **`unknown shorthand flag: 'd' in -d`, or "Invalid Plugins ... compose ... no such file or directory"** — Docker
-  Desktop's plugin links in `~/.docker/cli-plugins` are broken (usually after Docker Desktop was moved or reinstalled).
+- **`unknown shorthand flag: 'd' in -d`, or "Invalid Plugins ... compose ... no such file or directory"** — on
+  macOS, Docker Desktop's plugin links in `~/.docker/cli-plugins` are broken (usually after Docker Desktop was moved or reinstalled).
   Re-link them, then run `./run.sh` again:
 
   ```sh
@@ -152,6 +188,14 @@ Known limits:
 
   If `/Applications/Docker.app` isn't there, reinstall Docker Desktop and start it once.
 
+- **Windows: `$'\r': command not found`, `invalid option name: pipefail`, or `/usr/bin/env: 'bash\r'`** — the files have
+  Windows line endings. Clone the repo again.
+- **Windows: `.\run.cmd` says that Git for Windows was not found** — install it from https://git-scm.com/download/win, then
+  open a new PowerShell window.
+- **WSL2: `docker` is not found or "not running"** — turn on Docker Desktop > Settings > Resources > WSL integration for
+  your Ubuntu, then open a new Ubuntu window.
+- **Windows: a port gives "An attempt was made to access a socket in a way forbidden"** — Windows has reserved it. Restart
+  the computer, or choose other ports as described below.
 - `Docker is installed but not running` — open Docker Desktop and wait for it to say "Running".
 - **A container stays unhealthy, or `run.sh` says Docker is slow to answer**: this is often too little memory. Check that
   Docker Desktop > Settings > Resources > Memory is at least 3 GB (6 GB with `SEPARATE=1`) and restart Docker Desktop.

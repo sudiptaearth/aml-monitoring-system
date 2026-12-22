@@ -37,7 +37,8 @@ Run the commands below from the repository folder.
 1. Open **Rule Management** and click the pending version. Old and new thresholds are shown together. Click
    **Approve**. Version 2 is active and version 1 is retired.
 2. The new version applies to transactions dated from today (UTC); older ones keep the version of their own day. To see
-   it work, send one transfer of 900,000 INR dated now. The old threshold would have let it pass:
+   it work, send one transfer of 900,000 INR dated now. The old threshold would have let it pass. On Windows, run this in
+   Git Bash or Ubuntu, not in PowerShell:
 
    ```sh
    TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \

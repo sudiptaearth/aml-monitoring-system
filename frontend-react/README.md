@@ -13,7 +13,8 @@ npm run lint
 npm run build        # production bundle in dist/
 ```
 
-No backend yet? Start with `VITE_AUTH_MOCK=true npm run dev` and pick a role on
+No backend yet? Start with `VITE_AUTH_MOCK=true npm run dev` (in PowerShell
+`$env:VITE_AUTH_MOCK="true"; npm run dev`) and pick a role on
 the login page. The mock only exists in dev builds; data screens will show
 their error state until the services are running.
 

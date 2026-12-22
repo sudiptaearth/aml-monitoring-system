@@ -54,7 +54,7 @@ services:
     # start very slowly or stall; a normal limit avoids that.
     ulimits:
       nofile: { soft: 10240, hard: 10240 }
-    # No host port by default: the services reach MySQL on the Compose network, and publishing 3306 on the Mac
+    # No host port by default: the services reach MySQL on the Compose network, and publishing 3306 on the host
     # was a suspect for the container hanging at "Starting". To use a desktop SQL client, run
     #   docker compose -f docker-compose.yml -f docker-compose.mysql-port.yml up -d mysql
     volumes:
