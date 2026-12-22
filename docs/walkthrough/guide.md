@@ -4,7 +4,8 @@ The main flow is one story in four roles. Do the parts in order, because each co
 [flow.md](flow.md) shows the same flow as a chart, and [walkthrough.mp4](walkthrough.mp4) shows most of it on screen.
 
 **Before you start:** start the stack and load the demo data as described in
-[RUNNING.md](../../RUNNING.md#start-it), then open http://localhost:3000. Every user's password is `Demo@2026!`.
+[RUNNING.md](../../RUNNING.md#start-it), then open http://localhost:3000. Every user's password is `Demo@2026!`;
+[the full list of users](../../RUNNING.md#demo-users) shows who has which role.
 Run the commands below from the repository folder.
 
 ## 1. Analyst: from transaction to case (`analyst`)

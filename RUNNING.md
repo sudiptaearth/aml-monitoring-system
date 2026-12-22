@@ -106,10 +106,27 @@ Use this folder only. The older `wt-transactions`, `wt-monitoring`, `wt-cases` a
 all merged into it. They share its containers, so running `./run.sh` in one of them would replace this version.
 
 The generator ends with `created 5000`, `quarantined 50` (the 50 are broken on purpose). Give the alerts another
-minute, then open **http://localhost:3000**. Every user's password is `Demo@2026!`.
+minute, then open **http://localhost:3000** and sign in as one of the [demo users](#demo-users).
 
 `demo-data` uses Python 3.9 or newer if you have it, and otherwise runs the generator in Docker. Options go straight to
 the generator, for example `./run.sh demo-data --help`.
+
+## Demo users
+
+Both ways of running create these users. The password is the same for all of them: **`Demo@2026!`**
+
+| Username | Password | Name | Role |
+|---|---|---|---|
+| `analyst` | `Demo@2026!` | Arjun Analyst | AML Analyst |
+| `investigator` | `Demo@2026!` | Ira Investigator | Senior Investigator |
+| `mlro` | `Demo@2026!` | Meera Manager | Compliance Manager / MLRO |
+| `admin` | `Demo@2026!` | Asha Admin | Compliance Administrator |
+| `fraud` | `Demo@2026!` | Farhan Fraud | Fraud Analyst |
+| `auditor` | `Demo@2026!` | Anil Auditor | Auditor |
+| `viewer` | `Demo@2026!` | Vani Viewer | Read-only Management |
+
+Five wrong passwords lock an account; `admin` can unlock it in Users & Roles. These are made-up people for local use only:
+a real environment must not turn on `fdaml.demo.seed-users`.
 
 ## Run without Docker (Windows)
 
@@ -195,8 +212,8 @@ In PowerShell or the Command Prompt, in the repository folder:
    **"FD-AML is running"**.
 2. The second command ends with `created 5000` and `quarantined 50` (those 50 are broken on purpose). Give the alerts another
    minute.
-3. Open **http://localhost:3000** and sign in as `analyst`, `investigator`, `mlro`, `admin`, `fraud`, `auditor` or
-   `viewer`. Every password is `Demo@2026!`. As `analyst`, Overview shows 229 open alerts.
+3. Open **http://localhost:3000** and sign in as one of the [demo users](#demo-users). As `analyst`, Overview shows 229 open
+   alerts.
 4. Follow [the click-through guide](docs/walkthrough/guide.md).
 
 The system keeps running in the background when you close the window. It does not start again by itself after you restart
