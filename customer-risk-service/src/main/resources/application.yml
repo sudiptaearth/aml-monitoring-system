@@ -1,0 +1,57 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: customer-risk-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/customer_risk_db
+    username: risk_svc
+    password: risk_dev_pw
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+
+fdaml:
+  security:
+    jwt:
+      # Must match identity-service. Real environments set FDAML_JWT_SECRET.
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
+  demo:
+    # Synthetic customers for local training only; Docker Compose turns this on.
+    seed-customers: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  service:
+    description: "Customer profiles, risk factors, versioned weighted scoring and review workflow (§4.1, §5)"
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"

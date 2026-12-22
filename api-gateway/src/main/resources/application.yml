@@ -1,0 +1,67 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: identity-service
+              uri: lb://identity-service
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/users/**,/api/v1/roles/**
+            - id: customer-risk-service
+              uri: lb://customer-risk-service
+              predicates:
+                - Path=/api/v1/customers/**
+            - id: transaction-service
+              uri: lb://transaction-service
+              predicates:
+                - Path=/api/v1/transactions/**
+            - id: monitoring-service
+              uri: lb://monitoring-service
+              predicates:
+                - Path=/api/v1/rules/**,/api/v1/monitoring-results/**
+            - id: alert-service
+              uri: lb://alert-service
+              predicates:
+                - Path=/api/v1/alerts/**
+            - id: case-management-service
+              uri: lb://case-management-service
+              predicates:
+                - Path=/api/v1/cases/**,/api/v1/tasks/**,/api/v1/notifications/**
+            - id: compliance-reporting-service
+              uri: lb://compliance-reporting-service
+              predicates:
+                - Path=/api/v1/compliance-reports/**,/api/v1/dashboard/**
+            - id: audit-service
+              uri: lb://audit-service
+              predicates:
+                - Path=/api/v1/audit-events/**
+
+fdaml:
+  security:
+    jwt:
+      # Must match identity-service. Real environments set FDAML_JWT_SECRET.
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    gateway:
+      access: read-only

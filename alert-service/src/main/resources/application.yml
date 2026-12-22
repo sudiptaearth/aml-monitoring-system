@@ -1,0 +1,90 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: alert-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/alert_db
+    username: alert_svc
+    password: alert_dev_pw
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  kafka:
+    # Compose sets SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092; localhost:9094 is the host listener for IDE runs.
+    bootstrap-servers: localhost:9094
+    consumer:
+      group-id: alert-service
+      # A first start also reads what is already on the topic, so data loaded earlier is picked up.
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        delivery.timeout.ms: 15000
+        request.timeout.ms: 5000
+    listener:
+      # One thread per topic partition. Events are keyed by customer, so each customer still stays in order.
+      # Offsets are committed per batch: a repeat after a crash is harmless because every step is idempotent.
+      concurrency: 3
+      ack-mode: batch
+
+fdaml:
+  security:
+    jwt:
+      # Must match identity-service. Real environments set FDAML_JWT_SECRET.
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
+  alert:
+    kafka-enabled: true
+    # A new match joins an open alert for the same customer, rule and rule version when it happened within this
+    # many days (transaction time) of what the alert already covers. Otherwise it opens a new alert.
+    dedup-window-days: 7
+    # People an alert can be assigned to. Matches the demo users; role changes in Users & Roles do not reach it.
+    assignees:
+      - { user-id: USR-101, display-name: Arjun Analyst, role: AML_ANALYST }
+      - { user-id: USR-104, display-name: Farhan Fraud, role: FRAUD_ANALYST }
+      - { user-id: USR-102, display-name: Ira Investigator, role: SENIOR_INVESTIGATOR }
+      - { user-id: USR-103, display-name: Meera Manager, role: COMPLIANCE_MANAGER }
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  service:
+    description: "Alerts, evidence, deduplication, prioritisation and analyst dispositions (§7)"
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"

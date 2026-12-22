@@ -1,0 +1,440 @@
+# FD-AML local stack (training build, synthetic data only).
+#
+#   mvn -B -DskipTests package        # build the service jars first
+#   docker compose up -d --build      # then start everything
+#
+# The business services share one container (business-services), which keeps the whole stack near 1.5 GB of memory.
+# One container per service, as in a real environment, plus the evidence store and the compliance-reporting stub,
+# needs about 3.5 GB:   SEPARATE=1 ./run.sh
+#
+# Portal: http://localhost:3000   Gateway: http://localhost:8080   Eureka: http://localhost:8761
+# Kafka (host access): localhost:9094   Evidence storage (S3 API, separate mode only): http://localhost:8333
+# Development credentials only. Override them in .env (see .env.example); never reuse them anywhere real.
+
+name: fd-aml
+
+x-service: &service
+  restart: unless-stopped
+  networks: [fdaml]
+
+x-service-env: &service-env
+  EUREKA_URL: http://discovery-server:8761/eureka
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  # Small pools: one person uses this stack. The defaults are 10 connections and 200 request threads per service.
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 5
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 1
+  SERVER_TOMCAT_THREADS_MAX: 20
+  SERVER_TOMCAT_THREADS_MIN_SPARE: 2
+  SPRING_KAFKA_LISTENER_CONCURRENCY: 1
+  # Fixed, small heaps. A percentage would count per container against all of Docker's memory, and together the
+  # services could use several times what a laptop has.
+  JAVA_OPTS: "-Xms32m -Xmx128m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:+ExitOnOutOfMemoryError"
+
+services:
+  # ---------- infrastructure ----------
+  mysql:
+    build: infra/mysql
+    image: fd-aml-mysql:dev
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_pw}
+      TZ: UTC
+    # Small caches and no performance schema: about 200 MB instead of 500 MB, plenty for the demo data.
+    command:
+      - --default-time-zone=+00:00
+      - --performance-schema=OFF
+      - --mysqlx=OFF
+      - --skip-log-bin
+      - --innodb-buffer-pool-size=64M
+      - --innodb-log-buffer-size=8M
+      - --max-connections=80
+      - --table-open-cache=300
+      - --table-definition-cache=400
+    # Recent Docker Desktop versions give containers a near-unlimited open-files limit, which makes MySQL 8
+    # start very slowly or stall; a normal limit avoids that.
+    ulimits:
+      nofile: { soft: 10240, hard: 10240 }
+    # No host port by default: the services reach MySQL on the Compose network, and publishing 3306 on the Mac
+    # was a suspect for the container hanging at "Starting". To use a desktop SQL client, run
+    #   docker compose -f docker-compose.yml -f docker-compose.mysql-port.yml up -d mysql
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [fdaml]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      # First start creates the data files and runs infra/mysql/init; on a laptop that can take 1-2 minutes.
+      start_period: 120s
+
+  kafka:
+    image: apache/kafka:4.1.1
+    restart: unless-stopped
+    environment:
+      # Single-node KRaft (no ZooKeeper); see docs/adr/0002-kafka-kraft.md
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # One small broker: fewer threads, internal partitions and buffers than a real cluster needs.
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 5
+      KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS: 1
+      KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: 16777216
+      KAFKA_NUM_NETWORK_THREADS: 2
+      KAFKA_NUM_IO_THREADS: 4
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx256m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+    ports: ["9094:9094"]
+    volumes: [kafka-data:/var/lib/kafka/data]
+    networks: [fdaml]
+    healthcheck:
+      # Only checks that the broker accepts connections. The Kafka command-line tools would start a whole JVM each time.
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  kafka-init:
+    # Creates the versioned topics named in common-lib (com.fdaml.common.events.Topics), then exits.
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    networks: [fdaml]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx96m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        existing=$$(/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list) || exit 1
+        for t in fdaml.transactions.received.v1 fdaml.monitoring.results.v1 fdaml.alerts.created.v1 \
+                 fdaml.cases.status-changed.v1 fdaml.audit.events.v1 fdaml.transactions.monitored.v1; do
+          echo "$$existing" | grep -qxF "$$t" && continue
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$t" --partitions 3 --replication-factor 1 || exit 1
+        done
+    restart: "no"
+
+  object-storage:
+    profiles: [separate]
+    # Private, S3-compatible evidence storage (SeaweedFS). MinIO stopped publishing community images,
+    # see docs/adr/0004-evidence-object-storage.md. There is no anonymous access: the services use the
+    # scoped credentials in infra/seaweedfs/s3.json.
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=256"]
+    ports: ["8333:8333"]
+    volumes:
+      - evidence-data:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    networks: [fdaml]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/healthz >/dev/null && wget -qO /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  object-storage-init:
+    profiles: [separate]
+    # Creates the private evidence bucket, then exits.
+    image: chrislusf/seaweedfs:4.59
+    depends_on:
+      object-storage: { condition: service_healthy }
+    networks: [fdaml]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - echo "s3.bucket.create -name fdaml-evidence" | weed shell -master=object-storage:9333
+    restart: "no"
+
+  # ---------- platform ----------
+  discovery-server:
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: discovery-server } }
+    image: fdaml/discovery-server:local
+    environment:
+      SERVER_PORT: 8761
+      JAVA_OPTS: "-Xms32m -Xmx96m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:+ExitOnOutOfMemoryError"
+    ports: ["8761:8761"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8761/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  api-gateway:
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: api-gateway } }
+    image: fdaml/api-gateway:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8080
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    ports: ["${GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      discovery-server: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # ---------- business services ----------
+  business-services:
+    # The seven services below in one JVM, which loads Spring, Hibernate and Kafka once instead of seven times.
+    # Each keeps its own port, database and Eureka entry; see local-services/.
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/local-services.Dockerfile }
+    image: fdaml/business-services:local
+    environment:
+      <<: *service-env
+      MYSQL_ADDRESS: mysql:3306
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+      JAVA_OPTS: "-Xms64m -Xmx384m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=96m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:+ExitOnOutOfMemoryError"
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - for p in 8081 8082 8083 8084 8085 8086 8088; do wget -qO /dev/null http://localhost:$$p/actuator/health || exit 1; done
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 240s
+
+  # One container per service, only with SEPARATE=1 ./run.sh (Compose profile "separate").
+  identity-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: identity-service } }
+    image: fdaml/identity-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/identity_db
+      SPRING_DATASOURCE_USERNAME: identity_svc
+      SPRING_DATASOURCE_PASSWORD: identity_dev_pw
+      # Demo users for local training only (one per role, see RUNNING.md).
+      FDAML_DEMO_SEEDUSERS: "true"
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8081/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  customer-risk-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: customer-risk-service } }
+    image: fdaml/customer-risk-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/customer_risk_db
+      SPRING_DATASOURCE_USERNAME: risk_svc
+      SPRING_DATASOURCE_PASSWORD: risk_dev_pw
+      # Synthetic demo customers for local training only (see RUNNING.md).
+      FDAML_DEMO_SEEDCUSTOMERS: "true"
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8082/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  transaction-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: transaction-service } }
+    image: fdaml/transaction-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8083
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/transaction_db
+      SPRING_DATASOURCE_USERNAME: transaction_svc
+      SPRING_DATASOURCE_PASSWORD: transaction_dev_pw
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8083/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  monitoring-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: monitoring-service } }
+    image: fdaml/monitoring-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8084
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/monitoring_db
+      SPRING_DATASOURCE_USERNAME: monitoring_svc
+      SPRING_DATASOURCE_PASSWORD: monitoring_dev_pw
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8084/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  alert-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: alert-service } }
+    image: fdaml/alert-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8085
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/alert_db
+      SPRING_DATASOURCE_USERNAME: alert_svc
+      SPRING_DATASOURCE_PASSWORD: alert_dev_pw
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8085/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  case-management-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: case-management-service } }
+    image: fdaml/case-management-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8086
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/case_db
+      SPRING_DATASOURCE_USERNAME: case_svc
+      SPRING_DATASOURCE_PASSWORD: case_dev_pw
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+      EVIDENCE_STORAGE_ENDPOINT: http://object-storage:8333
+      EVIDENCE_STORAGE_BUCKET: fdaml-evidence
+      EVIDENCE_STORAGE_ACCESS_KEY: fdaml-evidence-dev
+      EVIDENCE_STORAGE_SECRET_KEY: evidence_dev_secret_change_me
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+      object-storage: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8086/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  compliance-reporting-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: compliance-reporting-service } }
+    image: fdaml/compliance-reporting-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8087
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/reporting_db
+      SPRING_DATASOURCE_USERNAME: reporting_svc
+      SPRING_DATASOURCE_PASSWORD: reporting_dev_pw
+      EVIDENCE_STORAGE_ENDPOINT: http://object-storage:8333
+      EVIDENCE_STORAGE_BUCKET: fdaml-evidence
+      EVIDENCE_STORAGE_ACCESS_KEY: fdaml-evidence-dev
+      EVIDENCE_STORAGE_SECRET_KEY: evidence_dev_secret_change_me
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      object-storage: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8087/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  audit-service:
+    profiles: [separate]
+    <<: *service
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: audit-service } }
+    image: fdaml/audit-service:local
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8088
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/audit_db
+      SPRING_DATASOURCE_USERNAME: audit_svc
+      SPRING_DATASOURCE_PASSWORD: audit_dev_pw
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+    depends_on:
+      discovery-server: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8088/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # ---------- frontend ----------
+  frontend:
+    build: { context: ./frontend-react }
+    image: fdaml/frontend:local
+    restart: unless-stopped
+    ports: ["${FRONTEND_PORT:-3000}:80"]
+    networks: [fdaml]
+    depends_on:
+      api-gateway: { condition: service_healthy }
+
+networks:
+  fdaml:
+
+volumes:
+  mysql-data:
+  kafka-data:
+  evidence-data:

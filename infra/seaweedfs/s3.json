@@ -1,0 +1,18 @@
+{
+  "identities": [
+    {
+      "name": "fdaml-services",
+      "credentials": [
+        { "accessKey": "fdaml-evidence-dev", "secretKey": "evidence_dev_secret_change_me" }
+      ],
+      "actions": ["Read:fdaml-evidence", "Write:fdaml-evidence", "List:fdaml-evidence", "Tagging:fdaml-evidence"]
+    },
+    {
+      "name": "fdaml-admin",
+      "credentials": [
+        { "accessKey": "fdaml-admin-dev", "secretKey": "admin_dev_secret_change_me" }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

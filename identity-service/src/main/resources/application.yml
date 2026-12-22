@@ -1,0 +1,80 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: identity-service
+  datasource:
+    # Compose overrides these with SPRING_DATASOURCE_*; the defaults suit a service run from the IDE
+    # against the Compose MySQL on localhost:3306.
+    url: jdbc:mysql://localhost:3306/identity_db
+    username: identity_svc
+    password: identity_dev_pw
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  kafka:
+    # Compose sets SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092; localhost:9094 is the host listener for IDE runs.
+    bootstrap-servers: localhost:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        # Never hold a sign-in for long if the broker is down; the event is logged as undelivered instead.
+        max.block.ms: 2000
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+
+fdaml:
+  security:
+    jwt:
+      # Development secret only (HS256, >= 32 bytes). Real environments set FDAML_SECURITY_JWT_SECRET.
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
+      access-token-ttl: 15m
+    refresh:
+      ttl: 8h
+      # true behind HTTPS. Local http://localhost needs false or the browser drops the cookie.
+      cookie-secure: false
+    max-failed-logins: 5
+  audit:
+    kafka-enabled: true
+  demo:
+    # Creates one synthetic demo user per role on startup (see RUNNING.md). Never enable in a real environment.
+    seed-users: false
+    password: ${FDAML_DEMO_PASSWORD:Demo@2026!}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  service:
+    description: "Authentication, JWT issue/refresh/logout, users, roles and permissions (§4.8, §16)"
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"

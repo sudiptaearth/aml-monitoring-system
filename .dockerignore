@@ -1,0 +1,4 @@
+# Service images copy only <module>/target/app.jar from the repository root context.
+**
+!*/target/app.jar
+!local-services/target/launcher.jar

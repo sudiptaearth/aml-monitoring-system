@@ -1,0 +1,11 @@
+# FD-AML documentation
+
+| Document | Scorecard | Contents |
+|---|---|---|
+| [requirements.md](requirements.md) | 24.01 | Business requirements and functional specification (case study §1-10) |
+| [architecture.md](architecture.md) | 24.02 | Logical architecture, event flows, sequences, deployment topology |
+| [wireframes.md](wireframes.md) | 24.06 | Low-fidelity wireframes for all 20 screens |
+| [deployment.md](deployment.md) | 24.x | Running the stack locally, secrets, ports |
+| [adr/](adr/) | — | Architecture decision records |
+
+Training build: synthetic data only (§22). Nothing here is a claim of regulatory certification.

@@ -1,0 +1,76 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: case-management-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/case_db
+    username: case_svc
+    password: case_dev_pw
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: localhost:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        # Never hold a case change for long if the broker is down; the event is logged as undelivered instead.
+        max.block.ms: 2000
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+
+fdaml:
+  security:
+    jwt:
+      # Must match identity-service. Real environments set FDAML_JWT_SECRET.
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
+  audit:
+    kafka-enabled: true
+  cases:
+    # Case events for other services (the alert service follows them).
+    kafka-enabled: true
+    # People a case can be assigned to. A stand-in for a staff lookup in identity-service, whose user list is
+    # admin-only today: these match the demo users, and role changes made in Users & Roles do not reach it.
+    assignees:
+      - { user-id: USR-101, display-name: Arjun Analyst, role: AML_ANALYST }
+      - { user-id: USR-102, display-name: Ira Investigator, role: SENIOR_INVESTIGATOR }
+      - { user-id: USR-103, display-name: Meera Manager, role: COMPLIANCE_MANAGER }
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  service:
+    description: "Cases, assignments, investigation notes, evidence, escalation and decisions (§4.5, §8)"
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"

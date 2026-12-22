@@ -1,0 +1,13 @@
+target/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+node_modules/
+dist/
+coverage/
+.env
+*.log
+.mvn/run-mirror-settings.xml
+run-diagnose.txt
+run-mysql-up.log
