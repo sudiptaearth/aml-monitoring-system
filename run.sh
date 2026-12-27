@@ -189,18 +189,18 @@ with_timeout() {
 # versions reject them) and no guessing of names. These are the long-running services in docker-compose.yml;
 # the two one-shot init jobs are not listed.
 PROJECT=fd-aml
-SEPARATE_ONLY="object-storage identity-service customer-risk-service transaction-service monitoring-service
+SEPARATE_ONLY="identity-service customer-risk-service transaction-service monitoring-service
   alert-service case-management-service compliance-reporting-service audit-service"
 if [ "${SEPARATE:-0}" = 1 ]; then
-  SERVICES="mysql kafka discovery-server api-gateway $SEPARATE_ONLY frontend"
+  SERVICES="mysql kafka object-storage discovery-server api-gateway $SEPARATE_ONLY frontend"
   OTHER_MODE="business-services"
   BUSINESS_SERVICES=8 NEEDS_GB=6
   export COMPOSE_PROFILES=separate
   UP_ARGS=(-d --build --scale business-services=0)
 else
-  SERVICES="mysql kafka discovery-server api-gateway business-services frontend"
-  OTHER_MODE="$SEPARATE_ONLY object-storage-init"
-  BUSINESS_SERVICES=7 NEEDS_GB=3
+  SERVICES="mysql kafka object-storage discovery-server api-gateway business-services frontend"
+  OTHER_MODE="$SEPARATE_ONLY"
+  BUSINESS_SERVICES=8 NEEDS_GB=3
   UP_ARGS=(-d --build)
 fi
 SERVICE_COUNT=$(echo $SERVICES | wc -w | tr -d ' ')

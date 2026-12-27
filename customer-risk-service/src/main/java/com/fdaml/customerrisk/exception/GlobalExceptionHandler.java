@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
@@ -49,6 +50,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException ex) {
         return respond(ErrorCode.NOT_FOUND, ErrorCode.NOT_FOUND.defaultMessage());
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<ErrorResponse> handleConcurrentChange(OptimisticLockingFailureException ex) {
+        return respond(ErrorCode.CONFLICT, "The customer was changed by someone else. Reload and try again");
     }
 
     @ExceptionHandler(Exception.class)

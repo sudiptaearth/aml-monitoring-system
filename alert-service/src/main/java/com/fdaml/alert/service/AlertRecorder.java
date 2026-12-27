@@ -8,6 +8,7 @@ import com.fdaml.alert.repository.AlertEvidenceRepository;
 import com.fdaml.alert.repository.AlertRepository;
 import com.fdaml.alert.repository.AlertTransactionRepository;
 import com.fdaml.common.events.AlertCreatedV1;
+import com.fdaml.common.events.CustomerRiskPolicy;
 import com.fdaml.common.events.RuleMatchedV1;
 import java.time.Clock;
 import java.time.Duration;
@@ -70,9 +71,10 @@ public class AlertRecorder {
 
     private Alert store(RuleMatchedV1 match, String correlationId) {
         Instant now = clock.instant();
-        Optional<Alert> open = alerts.findJoinable(match.customerId(), match.ruleCode(), match.ruleVersion(),
-                AlertStatus.OPEN, match.windowStart().minus(dedupWindow), match.windowEnd().plus(dedupWindow))
-                .stream().findFirst();
+        Optional<Alert> open = CustomerRiskPolicy.RULE_CODE.equals(match.ruleCode()) ? Optional.empty()
+                : alerts.findJoinable(match.customerId(), match.ruleCode(), match.ruleVersion(),
+                        AlertStatus.OPEN, match.windowStart().minus(dedupWindow), match.windowEnd().plus(dedupWindow))
+                        .stream().findFirst();
         open.ifPresent(a -> a.addMatch(match, now));
         Alert alert = open.orElseGet(() -> alerts.save(new Alert(match, now)));
 

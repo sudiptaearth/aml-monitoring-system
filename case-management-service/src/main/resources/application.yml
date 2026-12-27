@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: case-management-service
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   datasource:
     url: jdbc:mysql://localhost:3306/case_db
     username: case_svc
@@ -29,6 +33,15 @@ spring:
         request.timeout.ms: 5000
 
 fdaml:
+  evidence:
+    storage:
+      enabled: ${FDAML_EVIDENCE_STORAGE_ENABLED:false}
+      type: ${FDAML_EVIDENCE_STORAGE_TYPE:s3}
+      local-path: ${FDAML_EVIDENCE_STORAGE_LOCAL_PATH:}
+      endpoint: ${FDAML_EVIDENCE_STORAGE_ENDPOINT:http://localhost:8333}
+      bucket: ${FDAML_EVIDENCE_STORAGE_BUCKET:}
+      access-key: ${FDAML_EVIDENCE_STORAGE_ACCESS_KEY:}
+      secret-key: ${FDAML_EVIDENCE_STORAGE_SECRET_KEY:}
   security:
     jwt:
       # Must match identity-service. Real environments set FDAML_JWT_SECRET.

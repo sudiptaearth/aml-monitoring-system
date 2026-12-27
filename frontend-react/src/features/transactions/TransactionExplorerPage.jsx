@@ -4,7 +4,9 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { DataTable } from "../../components/common/DataTable";
 import { FilterPanel } from "../../components/common/FilterPanel";
 import { Modal } from "../../components/common/Modal";
+import { ErrorState, LoadingState } from "../../components/common/StateViews";
 import { StatusBadge } from "../../components/common/StatusBadge";
+import { useApiQuery } from "../../hooks/useApiQuery";
 import { usePagedQuery } from "../../hooks/usePagedQuery";
 import { transactionService } from "../../services/transactionService";
 import { SCREENS } from "../../config/screens";
@@ -47,6 +49,34 @@ function MonitoringBadge({ transaction: t }) {
     <StatusBadge domain="outcome" status={t.monitoringOutcome} />
   ) : (
     <StatusBadge domain="transaction" status={t.processingStatus} />
+  );
+}
+
+function MonitoringDetails({ transactionId }) {
+  const result = useApiQuery(() => transactionService.getMonitoring(transactionId), [transactionId]);
+  return (
+    <div>
+      <h3>Monitoring result</h3>
+      {result.loading && <LoadingState label="Loading monitoring result…" />}
+      {result.error?.status === 404 && (
+        <p>Monitoring result is not available yet. Processing is asynchronous.</p>
+      )}
+      {result.error && result.error.status !== 404 && <ErrorState title="Unable to load monitoring result" error={result.error} onRetry={result.reload} />}
+      {result.data && (
+        <>
+          <p>Outcome: {OUTCOME_OPTIONS.find((option) => option.value === result.data.outcome)?.label ?? result.data.outcome}</p>
+          <p>Evaluated rules: {result.data.rulesEvaluated || "None recorded"}</p>
+          {result.data.warnings && <p>Warnings: {result.data.warnings}</p>}
+          {result.data.matches.map((match) => (
+            <div className="card" key={match.matchId}>
+              <strong>{match.ruleCode} v{match.ruleVersion} — {match.ruleName}</strong>
+              <p>{match.explanation}</p>
+              <p>Reason: {match.reasonCode} · Severity: {match.severity}</p>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -133,6 +163,7 @@ export function TransactionExplorerPage() {
         }
       >
         {selected && (
+          <>
           <dl className="meta-grid">
             <dt>Customer</dt>
             <dd>{selected.customerId}</dd>
@@ -171,6 +202,8 @@ export function TransactionExplorerPage() {
               <code>{selected.correlationId ?? "—"}</code>
             </dd>
           </dl>
+          <MonitoringDetails key={selected.transactionId} transactionId={selected.transactionId} />
+          </>
         )}
       </Modal>
     </section>

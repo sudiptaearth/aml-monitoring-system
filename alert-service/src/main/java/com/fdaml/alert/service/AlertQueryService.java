@@ -1,6 +1,7 @@
 package com.fdaml.alert.service;
 
 import com.fdaml.alert.dto.AlertDetailsDto;
+import com.fdaml.alert.dto.AlertAnalytics;
 import com.fdaml.alert.dto.AlertDto;
 import com.fdaml.alert.dto.AlertSearchCriteria;
 import com.fdaml.alert.dto.AlertSummary;
@@ -16,6 +17,9 @@ import com.fdaml.common.audit.Actor;
 import com.fdaml.common.error.ApiException;
 import com.fdaml.common.error.ErrorCode;
 import jakarta.persistence.criteria.Predicate;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,13 +46,15 @@ public class AlertQueryService {
     private final AlertEvidenceRepository evidence;
     private final AlertTransactionRepository transactions;
     private final AlertActionRepository actions;
+    private final Clock clock;
 
     public AlertQueryService(AlertRepository alerts, AlertEvidenceRepository evidence,
-                             AlertTransactionRepository transactions, AlertActionRepository actions) {
+                             AlertTransactionRepository transactions, AlertActionRepository actions, Clock clock) {
         this.alerts = alerts;
         this.evidence = evidence;
         this.transactions = transactions;
         this.actions = actions;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -123,6 +129,20 @@ public class AlertQueryService {
         // An alert that already has a case is being worked there, so it does not count as waiting for an owner.
         long unassigned = alerts.countByStatusInAndAssigneeIsNull(EnumSet.of(AlertStatus.NEW, AlertStatus.ESCALATED));
         return new AlertSummary(total, open, unassigned, linked, total - open, openBySeverity);
+    }
+
+    @Transactional(readOnly = true)
+    public AlertAnalytics analytics() {
+        Instant asOf = clock.instant();
+        LocalDate today = asOf.atZone(ZoneOffset.UTC).toLocalDate();
+        List<AlertAnalytics.Daily> daily = new ArrayList<>();
+        for (int offset = 29; offset >= 0; offset--) {
+            LocalDate date = today.minusDays(offset);
+            Instant start = date.atStartOfDay().toInstant(ZoneOffset.UTC);
+            Instant end = date.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+            daily.add(new AlertAnalytics.Daily(date, alerts.countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(start, end)));
+        }
+        return new AlertAnalytics(asOf, daily);
     }
 
     private static <E extends Enum<E>> E parse(Class<E> type, String name, String value) {

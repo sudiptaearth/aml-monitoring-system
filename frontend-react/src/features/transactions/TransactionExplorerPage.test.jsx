@@ -6,7 +6,7 @@ import { TransactionExplorerPage } from "./TransactionExplorerPage";
 import { transactionService } from "../../services/transactionService";
 
 vi.mock("../../services/transactionService", () => ({
-  transactionService: { search: vi.fn() },
+  transactionService: { search: vi.fn(), getMonitoring: vi.fn() },
 }));
 
 const page = {
@@ -36,6 +36,8 @@ describe("TransactionExplorerPage", () => {
   beforeEach(() => {
     transactionService.search.mockReset();
     transactionService.search.mockResolvedValue({ data: page });
+    transactionService.getMonitoring.mockReset();
+    transactionService.getMonitoring.mockResolvedValue({ data: { outcome: "NO_MATCH", rulesEvaluated: "TM-001 v1", matches: [] } });
   });
 
   it("loads the newest transactions first and shows their status", async () => {
@@ -88,6 +90,18 @@ describe("TransactionExplorerPage", () => {
     const dialog = screen.getByRole("dialog", { name: "Transaction TXN-42000002" });
     expect(within(dialog).getByText("demo-42-000002")).toBeInTheDocument();
     expect(within(dialog).getByText("TRANSFER · ONLINE")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Outcome: Checked: no match")).toBeInTheDocument();
+    expect(transactionService.getMonitoring).toHaveBeenCalledWith("TXN-42000002");
+  });
+
+  it("shows matched rules and explanations returned by monitoring", async () => {
+    transactionService.getMonitoring.mockResolvedValue({ data: {
+      outcome: "MATCHED", rulesEvaluated: "TM-001 v1", warnings: null,
+      matches: [{ matchId: "M1", ruleCode: "TM-001", ruleVersion: 1, ruleName: "High Value", explanation: "Amount exceeded threshold", reasonCode: "HIGH_VALUE", severity: "HIGH" }],
+    } });
+    renderWithAuth(<TransactionExplorerPage />, { roles: ["AML_ANALYST"] });
+    await userEvent.click(await screen.findByText("TXN-42000002"));
+    expect(await screen.findByText("Amount exceeded threshold")).toBeInTheDocument();
   });
 
   it("shows a safe error when the service refuses", async () => {

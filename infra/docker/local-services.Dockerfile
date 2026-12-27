@@ -7,7 +7,7 @@ COPY . .
 RUN mkdir -p /app/lib /app/services && \
     mv local-services/target/launcher.jar /app/launcher.jar && \
     for s in identity-service customer-risk-service transaction-service monitoring-service alert-service \
-             case-management-service audit-service; do \
+             case-management-service compliance-reporting-service audit-service; do \
       java -Djarmode=tools -jar "$s/target/app.jar" extract --destination "/tmp/$s" && \
       mv "/tmp/$s/app.jar" "/app/services/$s.jar" && \
       cp "/tmp/$s"/lib/*.jar /app/lib/ && rm -rf "/tmp/$s" || exit 1; \

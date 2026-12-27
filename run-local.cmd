@@ -44,8 +44,15 @@ echo then open a new window and try again. Without winget: unpack a JDK 21 zip f
 exit /b 1
 
 :run
+rem A long-running IDE may not inherit settings added to the Windows user environment after it started.
+for %%V in (FDAML_MONITORING_RISK_KEY FDAML_MONITORING_RISK_ENABLED FDAML_EVIDENCE_STORAGE_ENABLED FDAML_EVIDENCE_STORAGE_TYPE FDAML_EVIDENCE_STORAGE_LOCAL_PATH) do call :load_user_setting %%V
 "%JAVA_EXE%" tools\run-local\RunLocal.java %*
 exit /b %ERRORLEVEL%
+
+:load_user_setting
+if defined %~1 exit /b
+for /f "tokens=1,2,*" %%A in ('reg query "HKCU\Environment" /v "%~1" 2^>nul') do if /i "%%A"=="%~1" set "%~1=%%C"
+exit /b
 
 :is_java21
 rem The dot stands for the quote in: openjdk version "21.0.4"

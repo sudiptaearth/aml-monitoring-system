@@ -7,7 +7,7 @@ import { customerRiskService } from "../../services/customerRiskService";
 import { RiskProfilePage } from "./RiskProfilePage";
 
 vi.mock("../../services/customerRiskService", () => ({
-  customerRiskService: { search: vi.fn(), getRiskProfile: vi.fn() },
+  customerRiskService: { search: vi.fn(), getRiskProfile: vi.fn(), getRiskFactors: vi.fn(), startReview: vi.fn(), recordAssessment: vi.fn() },
 }));
 
 const customer = {
@@ -51,13 +51,13 @@ const profile = {
   ],
 };
 
-function renderAt(route) {
+function renderAt(route, roles = ["AML_ANALYST"]) {
   return renderWithAuth(
     <Routes>
       <Route path="/risk-profiles" element={<RiskProfilePage />} />
       <Route path="/risk-profiles/:customerId" element={<RiskProfilePage />} />
     </Routes>,
-    { roles: ["AML_ANALYST"], route },
+    { roles, route },
   );
 }
 
@@ -66,6 +66,9 @@ describe("RiskProfilePage", () => {
     vi.resetAllMocks();
     customerRiskService.search.mockResolvedValue({ data: { content: [customer], totalElements: 1 } });
     customerRiskService.getRiskProfile.mockResolvedValue({ data: profile });
+    customerRiskService.getRiskFactors.mockResolvedValue({ data: [
+      { code: "INDIVIDUAL", dimension: "CUSTOMER_PROFILE", explanation: "Individual customer", rating: 15 },
+    ] });
   });
 
   it("lists customers highest risk first and filters on the server", async () => {
@@ -96,5 +99,26 @@ describe("RiskProfilePage", () => {
     customerRiskService.getRiskProfile.mockRejectedValue(new Error("down"));
     renderAt("/risk-profiles/CUS-404");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load this risk profile");
+  });
+
+  it("records selected factors and displays the newly calculated score", async () => {
+    customerRiskService.recordAssessment.mockResolvedValue({ data: { ...profile, riskScore: 60, riskBand: "HIGH" } });
+    renderAt("/risk-profiles/CUS-10025");
+    await userEvent.click(await screen.findByText("Record an assessment"));
+    await userEvent.selectOptions(await screen.findByLabelText("Customer profile"), "INDIVIDUAL");
+    await userEvent.type(screen.getByLabelText("Assessment rationale"), "Review of supplied data");
+    await userEvent.click(screen.getByRole("button", { name: "Calculate and record score" }));
+    await waitFor(() => expect(customerRiskService.recordAssessment).toHaveBeenCalledWith("CUS-10025", {
+      factors: ["INDIVIDUAL"], rationale: "Review of supplied data",
+    }));
+    expect(await screen.findByText(/Assessment recorded using/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Risk High, score 60/)).toBeInTheDocument();
+  });
+
+  it("does not offer risk changes to fraud analysts", async () => {
+    renderAt("/risk-profiles/CUS-10025", ["FRAUD_ANALYST"]);
+    await screen.findByText("Current rating");
+    expect(screen.queryByText("Record an assessment")).not.toBeInTheDocument();
+    expect(customerRiskService.getRiskFactors).not.toHaveBeenCalled();
   });
 });

@@ -37,7 +37,7 @@ flowchart TB
   portal -->|"/api"| gw["API gateway<br/>:8080"]
   src["Transaction source"] -->|"POST /transactions/events"| gw
   gw -.->|"looks up services"| eureka["Eureka<br/>:8761"]
-  services["<b>Business services</b> :8081 to :8088<br/>identity · customer-risk · transaction · monitoring<br/>alert · case-management · audit"]
+  services["<b>Business services</b> :8081 to :8088<br/>identity · customer-risk · transaction · monitoring<br/>alert · case-management · reporting · audit"]
   gw --> services
   services --> mysql[("MySQL<br/>one schema per service")]
   services <--> kafka{{"Kafka"}}
@@ -47,8 +47,18 @@ flowchart TB
   the cookies stay on the same origin.
 - **The gateway** finds services through Eureka, checks the access token and gives each request a correlation ID. The ID
   travels through the services, Kafka messages, logs and audit records.
-- **Services don't call each other over HTTP.** They exchange versioned Kafka events, and each owns its data. The portal
-  combines their answers, for example on the Overview.
+- **Communication.** Services exchange versioned Kafka events. The transaction service also retrieves monitoring
+  results over HTTP, and the dashboard service calls the alert, case and transaction summaries over HTTP.
+- **Circuit breakers.** Resilience4j protects those four service-to-service HTTP calls independently. After at least
+  five calls, a 50% failure rate in the last ten opens the affected circuit for 30 seconds. The next requests allow two
+  trial calls; successful trials close it. Client-specific HTTP 4xx responses do not trip a shared circuit. Gateway
+  routes and Kafka consumers are not covered by these breakers.
+
+**Operational analytics.** `GET /api/v1/alerts/analytics` returns daily alert creation counts for the last 30 UTC
+dates. `GET /api/v1/cases/analytics` returns daily case openings and closure events plus current open-case ageing
+buckets (under 7, 7 to under 30, 30 to under 90, and 90 or more days since creation). Repeat closures after reopening
+are counted as separate closure events. Both endpoints are restricted to management, senior investigators,
+auditors and compliance administrators. False-positive rates are not included.
 
 ## Services
 | Service | Port | Responsible for | API under `/api/v1` |
@@ -56,12 +66,12 @@ flowchart TB
 | `api-gateway` | 8080 | Routing, first token check, correlation IDs | all |
 | `discovery-server` | 8761 | Eureka service registry | |
 | `identity-service` | 8081 | Sign-in, tokens, users and roles | `/auth`, `/users`, `/roles` |
-| `customer-risk-service` | 8082 | Customer risk profiles and scores, with the reasons | `/customers` |
+| `customer-risk-service` | 8082 | Customer risk profiles, reviews and versioned assessments | `/customers` |
 | `transaction-service` | 8083 | Receiving, validating and searching transactions | `/transactions` |
 | `monitoring-service` | 8084 | Detection rules, their versions and approvals | `/rules`, `/monitoring-results` |
 | `alert-service` | 8085 | Alerts, their evidence, assignment and closing | `/alerts` |
-| `case-management-service` | 8086 | Cases, notes, approvals and history | `/cases` |
-| `compliance-reporting-service` | 8087 | Reserved for compliance reports, see the [roadmap](#roadmap) | |
+| `case-management-service` | 8086 | Cases, decisions, evidence metadata and files, tasks and reminders | `/cases`, `/tasks`, `/notifications` |
+| `compliance-reporting-service` | 8087 | Dashboard summary and compliance report workflows | `/dashboard`, `/compliance-reports` |
 | `audit-service` | 8088 | Audit trail and its integrity check | `/audit-events` |
 
 Every service reports its state at `/actuator/health`. Errors share one JSON format, defined in `common-lib`.
@@ -69,6 +79,19 @@ Every service reports its state at `/actuator/health`. Errors share one JSON for
 **Customer risk score.** Seven weighted factors, such as geography, screening and account behaviour, give a score from 0 to
 100: Low below 30, Medium from 30, High from 60 and Very high from 80. Missing information is rated 60, never as "no
 risk", and sends the profile to review. Every score keeps the version of the method behind it.
+An optional fixed policy, `RISK-001 v1`, retrieves the current customer-risk snapshot for each new transaction and
+creates a separate risk alert for every High or Very High result. Low and Medium results do not produce this alert.
+The snapshot records the score, band, methodology and assessment time. This fixed policy is not a configurable or
+maker-checker-governed database rule; its code is reserved. Other transaction rules continue to run independently.
+
+Risk screening is **disabled by default**. To enable it, provision a dedicated high-entropy secret of at least
+32 characters as `FDAML_MONITORING_RISK_KEY` in both monitoring and customer-risk services, set
+`FDAML_MONITORING_RISK_ENABLED=true` on monitoring, and configure `FDAML_MONITORING_RISK_URL` if needed.
+Only loopback may use HTTP; remote connections must use HTTPS. Restrict access to the customer-risk internal endpoint
+and manage the credential as a secret. The endpoint does not accept a user token as a replacement for this key.
+When the lookup fails or a customer profile is missing, monitoring retries rather than skipping the check. This can
+block the affected Kafka partition and delay unrelated customers on that partition until the issue is resolved.
+Enabling the policy does not retrospectively rescreen already-processed transactions.
 
 ## Event flow
 ```mermaid
@@ -101,6 +124,19 @@ correlation ID.
 - When the transaction, monitoring or alert service can't process a message, Kafka delivers it again, with growing
   pauses of up to 30 seconds.
 
+### Transaction monitoring result API
+
+`GET /api/v1/transactions/{transactionId}/monitoring-results` returns the monitoring result and matched rule details
+for an existing transaction. For Postman, use the gateway URL
+`http://localhost:8080/api/v1/transactions/TXN-1/monitoring-results`, replacing `TXN-1` with an existing transaction ID.
+Send an analyst, fraud analyst, senior investigator or compliance manager access token as a Bearer token.
+
+A `200` response includes the transaction and customer IDs, outcome (`MATCHED` or `NO_MATCH`), evaluated rules,
+warnings, evaluation time and a `matches` array. The array can be empty. A `404` means the transaction does not exist
+or monitoring has not recorded its result yet; monitoring runs asynchronously, so retry later for a pending transaction.
+A `503` means the monitoring service is unavailable. The transaction service retrieves the result from the monitoring
+service and forwards the authenticated user's token; it does not read the monitoring database.
+
 ## Data
 Each service has its own schema and its own MySQL account, which can only reach that schema. Flyway creates and updates the
 tables, and Hibernate checks them at start-up.
@@ -108,11 +144,12 @@ tables, and Hibernate checks them at start-up.
 | Schema | Tables |
 |---|---|
 | `identity_db` | `users`, `roles`, `user_roles`, `sessions`, `refresh_tokens` |
-| `customer_risk_db` | `customer_profiles`, `risk_assessments`, `risk_factors` |
+| `customer_risk_db` | `customer_profiles`, `risk_assessments`, `risk_factors`, `risk_reviews` |
 | `transaction_db` | `transactions`, `ingestion_errors`, `idempotency_keys` |
 | `monitoring_db` | `monitoring_rules`, `rule_versions`, `monitored_transactions`, `monitoring_results`, `rule_matches` |
 | `alert_db` | `alerts`, `alert_evidence`, `alert_transactions`, `alert_actions` |
-| `case_db` | `cases`, `case_alert_links`, `case_assignments`, `case_status_changes`, `investigation_notes` |
+| `case_db` | `cases`, `case_alert_links`, `case_assignments`, `case_status_changes`, `investigation_notes`, `case_evidence`, `evidence_documents`, `evidence_file_versions`, `evidence_access_logs`, `case_decisions`, `case_notifications`, `case_tasks` |
+| `reporting_db` | `compliance_reports`, `report_history` |
 | `audit_db` | `audit_events`, `audit_integrity_checks` |
 
 Times are stored in UTC. Alerts and cases carry a version number, so two people can't overwrite each other's changes.
@@ -170,7 +207,9 @@ move that isn't in the diagram is refused.
 ### Rule version
 ```mermaid
 stateDiagram-v2
-  [*] --> PENDING_APPROVAL: proposed
+  [*] --> DRAFT: saved as draft
+  [*] --> PENDING_APPROVAL: proposed directly
+  DRAFT --> PENDING_APPROVAL: submitted
   PENDING_APPROVAL --> ACTIVE: approved
   PENDING_APPROVAL --> REJECTED
   ACTIVE --> RETIRED: a newer version is approved
@@ -232,7 +271,8 @@ flowchart LR
 - `POST /api/v1/audit-events/integrity-checks` recalculates the chain and reports the first record that doesn't fit.
   Auditors and administrators can run it.
 - The service offers no way to edit or delete a record.
-- Successful changes are recorded only after they are saved, so the trail never shows something that was rolled back.
+- Successful changes are published after they are saved, so the trail never shows something that was rolled back.
+  Delivery is best effort; there is no durable outbox guaranteeing that every audit event reaches Kafka.
 
 ## Running it
 Both ways run the same services, with the same portal address, demo users and data.
@@ -246,9 +286,12 @@ Both ways run the same services, with the same portal address, demo users and da
 | Business services | One container | One Java process |
 | Data and logs | Docker volumes and container logs | The `.run-local/` folder |
 
-On a laptop, the seven business services share one Java process to save memory (`local-services/`). Each still has its own
-port, schema and Eureka entry. `SEPARATE=1 ./run.sh` gives each its own container instead, and also starts
-`compliance-reporting-service` and an S3-compatible store for evidence files.
+On a laptop, the eight business services share one Java process to save memory (`local-services/`). Each has its own
+port, Eureka entry and database. `SEPARATE=1 ./run.sh` gives each its own container instead. Both Compose modes are
+configured to start an S3-compatible store. Evidence upload is disabled until a private bucket and credentials are
+configured; see [case evidence API](case-evidence-and-decisions-api.md). A local-directory mode is available for
+synthetic development data only; it is not object storage. Real SeaweedFS interoperability still needs verification
+in the target environment.
 
 ## Tests and CI
 | What | How | Covers |
@@ -273,12 +316,12 @@ whole flow.
 | `docs/` | This page, the [walkthrough](walkthrough/README.md), requirements, architecture, wireframes and decision records |
 
 ## Roadmap
-The main flow, from a transaction to a closed and audited case, is complete. Natural next steps are:
+Current gaps include:
 
-- **Compliance reports**: prepare and review a report from a closed case. The service, route and schema are reserved.
-- **Evidence files**: attach documents to a case. The storage already starts with `SEPARATE=1 ./run.sh`.
-- **Rule simulation**: try new thresholds on past data before proposing them.
-- **Analytics and notifications**: trends for managers, and a prompt when work is waiting.
+- **Compliance reports**: real regulatory submission integration. Submission is currently simulated.
+- **Evidence files**: private upload, retrieval, checksum verification and access logs; only metadata is recorded today.
+- **Rule simulation enhancements**: version comparisons and false-positive estimates require suitable labelled data.
+- **Analytics and notifications**: false-positive rates, email or push reminders and additional notification types.
 - **Guaranteed event delivery**: an outbox and dead-letter topics, so that events also survive a long Kafka outage.
 - **Delivery pipeline**: add image publishing and deployment to the CI steps.
 

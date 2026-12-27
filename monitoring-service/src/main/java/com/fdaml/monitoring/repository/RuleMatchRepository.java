@@ -6,5 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface RuleMatchRepository extends JpaRepository<RuleMatch, Long> {
 
+    List<RuleMatch> findByTransactionIdOrderById(String transactionId);
+
     List<RuleMatch> findByTransactionIdAndPublishedAtIsNullOrderById(String transactionId);
 }

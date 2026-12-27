@@ -7,5 +7,7 @@ eureka:
   client:
     enabled: false
 fdaml:
+  audit:
+    kafka-enabled: false
   demo:
     seed-customers: true

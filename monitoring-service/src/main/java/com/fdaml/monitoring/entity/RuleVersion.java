@@ -70,16 +70,39 @@ public class RuleVersion {
     /** A proposed change to {@code base}. The date is a placeholder until {@link #activate}. */
     public RuleVersion(RuleVersion base, int ruleVersion, String parameters, String changeReason, String createdBy,
                        String createdByName, LocalDate today, Instant createdAt) {
+        this(base, ruleVersion, parameters, changeReason, createdBy, createdByName, today, createdAt, false);
+    }
+
+    public RuleVersion(RuleVersion base, int ruleVersion, String parameters, String changeReason, String createdBy,
+                       String createdByName, LocalDate today, Instant createdAt, boolean draft) {
         this.rule = base.rule;
         this.severity = base.severity;
         this.ruleVersion = ruleVersion;
-        this.status = RuleStatus.PENDING_APPROVAL;
+        this.status = draft ? RuleStatus.DRAFT : RuleStatus.PENDING_APPROVAL;
         this.parameters = parameters;
         this.changeReason = changeReason;
         this.createdBy = createdBy;
         this.createdByName = createdByName;
         this.effectiveFrom = today;
         this.createdAt = createdAt;
+    }
+
+    public RuleVersion(MonitoringRule rule, Severity severity, String parameters, String changeReason, String createdBy,
+                       String createdByName, LocalDate today, Instant createdAt) {
+        this.rule = rule;
+        this.ruleVersion = 1;
+        this.severity = severity;
+        this.status = RuleStatus.DRAFT;
+        this.parameters = parameters;
+        this.changeReason = changeReason;
+        this.createdBy = createdBy;
+        this.createdByName = createdByName;
+        this.effectiveFrom = today;
+        this.createdAt = createdAt;
+    }
+
+    public void submit() {
+        status = RuleStatus.PENDING_APPROVAL;
     }
 
     public void activate(String userId, String displayName, LocalDate from) {

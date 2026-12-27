@@ -14,7 +14,7 @@ export const SCREENS = Object.freeze({
     number: 2, title: "Compliance Overview", path: "/",
     components: ["KpiCard", "AlertTrendChart", "CaseAgeingChart", "PriorityQueue"],
     purpose: "Open alerts, cases and checked transactions, and what to work on next.",
-    endpoints: ["GET /alerts/summary", "GET /cases/summary", "GET /transactions/summary"], roles: ROLE_GROUPS.ANY,
+    endpoints: ["GET /dashboard/summary"], roles: ROLE_GROUPS.ANY,
   },
   riskProfile: {
     number: 3, title: "Customer Risk Profile", path: "/risk-profiles",
@@ -77,12 +77,12 @@ export const SCREENS = Object.freeze({
     number: 15, title: "Report Approval and Submission", path: "/reports/:reportId",
     components: ["ReportReview", "ApprovalAction", "SubmissionStatus", "AcknowledgmentHistory"],
     purpose: "Record approval, submission reference, acknowledgment and amendments.",
-    endpoints: ["POST /compliance-reports/{id}/approve"], roles: ROLE_GROUPS.REPORTERS,
+    endpoints: ["GET /compliance-reports", "GET /compliance-reports/{id}", "POST /compliance-reports/{id}/approve"], roles: ROLE_GROUPS.REPORTERS,
   },
   analytics: {
     number: 16, title: "Operational Analytics", path: "/analytics",
     components: ["TrendChart", "AgeingBuckets", "DispositionBreakdown", "DateRangePicker"],
-    purpose: "Workload, ageing, throughput and rule performance.",
+    purpose: "Current authorized workload counts; trends and ageing are not yet available.",
     endpoints: ["GET /dashboard/summary"], roles: ROLE_GROUPS.METRICS,
   },
   audit: {
@@ -101,7 +101,7 @@ export const SCREENS = Object.freeze({
     number: 19, title: "Notifications and Tasks", path: "/notifications",
     components: ["NotificationList", "TaskList", "DeadlineBadge", "MarkAsRead"],
     purpose: "Assignments, reminders, overdue tasks and system events.",
-    endpoints: ["(notification API, to be defined)"], roles: ROLE_GROUPS.ANY,
+    endpoints: ["GET /notifications", "POST /notifications/{id}/read"], roles: ROLE_GROUPS.INVESTIGATORS,
   },
   settings: {
     number: 20, title: "System Settings and Governance", path: "/admin/settings",

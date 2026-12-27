@@ -19,6 +19,8 @@ public interface AlertRepository extends JpaRepository<Alert, Long>, JpaSpecific
 
     long countByStatusInAndAssigneeIsNull(Collection<AlertStatus> statuses);
 
+    long countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(Instant from, Instant to);
+
     interface StatusCount {
         AlertStatus getStatus();
 

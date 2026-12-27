@@ -2,6 +2,7 @@ package com.fdaml.alert.controller;
 
 import com.fdaml.alert.config.AlertProperties.Assignee;
 import com.fdaml.alert.dto.AlertDetailsDto;
+import com.fdaml.alert.dto.AlertAnalytics;
 import com.fdaml.alert.dto.AlertDto;
 import com.fdaml.alert.dto.AlertSearchCriteria;
 import com.fdaml.alert.dto.AlertSummary;
@@ -70,6 +71,13 @@ public class AlertController {
     @PreAuthorize("isAuthenticated()")
     public AlertSummary summary() {
         return queries.summary();
+    }
+
+    @GetMapping("/analytics")
+    @PreAuthorize("hasAnyRole('SENIOR_INVESTIGATOR','COMPLIANCE_MANAGER','AUDITOR',"
+            + "'READ_ONLY_MANAGEMENT','COMPLIANCE_ADMIN')")
+    public AlertAnalytics analytics() {
+        return queries.analytics();
     }
 
     @GetMapping("/assignees")

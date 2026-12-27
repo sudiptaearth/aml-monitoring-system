@@ -1,6 +1,7 @@
 package com.fdaml.monitoring.service;
 
 import com.fdaml.common.events.RuleMatchedV1;
+import com.fdaml.common.events.CustomerRiskPolicy;
 import com.fdaml.common.events.TransactionReceivedV1;
 import com.fdaml.monitoring.entity.MonitoredTransaction;
 import com.fdaml.monitoring.entity.MonitoringResult;
@@ -8,6 +9,7 @@ import com.fdaml.monitoring.entity.RuleMatch;
 import com.fdaml.monitoring.entity.RuleStatus;
 import com.fdaml.monitoring.entity.RuleType;
 import com.fdaml.monitoring.entity.RuleVersion;
+import com.fdaml.monitoring.entity.Severity;
 import com.fdaml.monitoring.repository.MonitoredTransactionRepository;
 import com.fdaml.monitoring.repository.MonitoringResultRepository;
 import com.fdaml.monitoring.repository.RuleMatchRepository;
@@ -32,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Applies the active, effective-dated rules to each transaction exactly once and records the outcome (§6, §7). */
 @Service
@@ -40,6 +43,7 @@ public class TransactionMonitor {
     private static final Logger log = LoggerFactory.getLogger(TransactionMonitor.class);
     /** Evidence lists at most this many transactions; the match still records the full count. */
     static final int MAX_EVIDENCE = 25;
+    private static final JsonMapper JSON = JsonMapper.builder().findAndAddModules().build();
 
     private final MonitoredTransactionRepository transactions;
     private final MonitoringResultRepository results;
@@ -47,16 +51,18 @@ public class TransactionMonitor {
     private final RuleVersionRepository rules;
     private final Map<RuleType, RuleEvaluator> evaluators = new EnumMap<>(RuleType.class);
     private final Clock clock;
+    private final CustomerRiskClient customerRisk;
 
     public TransactionMonitor(MonitoredTransactionRepository transactions, MonitoringResultRepository results,
                               RuleMatchRepository matches, RuleVersionRepository rules,
-                              List<RuleEvaluator> evaluators, Clock clock) {
+                              List<RuleEvaluator> evaluators, Clock clock, CustomerRiskClient customerRisk) {
         this.transactions = transactions;
         this.results = results;
         this.matches = matches;
         this.rules = rules;
         evaluators.forEach(e -> this.evaluators.put(e.type(), e));
         this.clock = clock;
+        this.customerRisk = customerRisk;
     }
 
     /** Stores and evaluates the transaction. Does nothing if it was already evaluated. */
@@ -65,6 +71,7 @@ public class TransactionMonitor {
         if (transactions.existsByTransactionId(event.transactionId())) {
             return;
         }
+        CustomerRiskClient.Snapshot risk = customerRisk.enabled() ? customerRisk.current(event.customerId()) : null;
         MonitoredTransaction current = transactions.saveAndFlush(new MonitoredTransaction(event.transactionId(),
                 event.sourceEventId(), event.customerId(), event.transactionType(), event.channel(),
                 event.direction(), event.amount(), event.currency(), event.transactionTimestamp()));
@@ -73,7 +80,12 @@ public class TransactionMonitor {
         List<String> warnings = new ArrayList<>();
         boolean matched = false;
         LocalDate eventDate = event.transactionTimestamp().atZone(ZoneOffset.UTC).toLocalDate();
-        for (RuleVersion rule : rules.findByStatusIn(List.of(RuleStatus.ACTIVE, RuleStatus.RETIRED))) {
+        List<RuleVersion> activeRules = rules.findByStatusIn(List.of(RuleStatus.ACTIVE, RuleStatus.RETIRED));
+        if (risk != null && activeRules.stream().anyMatch(rule ->
+                CustomerRiskPolicy.RULE_CODE.equalsIgnoreCase(rule.getRule().getRuleCode()))) {
+            throw new IllegalStateException("Customer risk policy code conflicts with a configured rule");
+        }
+        for (RuleVersion rule : activeRules) {
             if (eventDate.isBefore(rule.getEffectiveFrom())
                     || (rule.getEffectiveTo() != null && eventDate.isAfter(rule.getEffectiveTo()))) {
                 continue;
@@ -107,6 +119,18 @@ public class TransactionMonitor {
                     matched = true;
                     matches.save(toEntity(rule, match, current, correlationId));
                 }
+            }
+        }
+        if (risk != null) {
+            evaluated.add(CustomerRiskPolicy.RULE_CODE + " v" + CustomerRiskPolicy.VERSION);
+            if ("HIGH".equals(risk.riskBand()) || "VERY_HIGH".equals(risk.riskBand())) {
+                matched = true;
+                matches.save(new RuleMatch(UUID.randomUUID().toString(), current.getTransactionId(),
+                        current.getCustomerId(), CustomerRiskPolicy.RULE_CODE, "High Customer Risk",
+                        CustomerRiskPolicy.VERSION, Severity.HIGH, "HIGH_CUSTOMER_RISK",
+                        "Customer risk is " + risk.riskBand() + " with score " + risk.riskScore()
+                                + " at monitoring time.", JSON.writeValueAsString(risk), current.getEventTime(),
+                        current.getEventTime(), 1, current.getTransactionId(), clock.instant(), correlationId));
             }
         }
         results.save(new MonitoringResult(event.transactionId(), event.customerId(),

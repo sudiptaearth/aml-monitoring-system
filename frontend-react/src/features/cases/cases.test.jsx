@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,10 @@ vi.mock("../../services/caseService", () => ({
     assign: vi.fn(),
     changeStatus: vi.fn(),
     addNote: vi.fn(),
+    addEvidence: vi.fn(),
+    recordDecision: vi.fn(),
+    createTask: vi.fn(),
+    completeTask: vi.fn(),
   },
 }));
 
@@ -163,6 +167,60 @@ describe("cases", () => {
     expect(caseService.addNote).toHaveBeenCalledWith("CASE-2026-00001", "Called the branch.");
     expect(await screen.findByText("Called the branch.", { selector: ".timeline__desc" })).toBeInTheDocument();
     expect(screen.getByLabelText("Add a note")).toHaveValue("");
+  });
+
+  it("creates and completes case tasks using the current case version", async () => {
+    const withTasks = { ...detail, canManageTasks: true, tasks: [] };
+    const task = { id: 8, title: "Check records", dueAt: "2026-12-26T06:00:00Z", completedAt: null };
+    caseService.getCase.mockResolvedValue({ data: withTasks });
+    caseService.createTask.mockResolvedValue({ data: { ...withTasks, summary: { ...summary, version: 4 }, tasks: [task] } });
+    caseService.completeTask.mockResolvedValue({ data: {
+      ...withTasks, summary: { ...summary, version: 5 }, tasks: [{ ...task, completedAt: T }],
+    } });
+    open("/investigations/CASE-2026-00001");
+    await userEvent.type(await screen.findByLabelText("Task"), "Check records");
+    fireEvent.change(screen.getByLabelText("Due date and time"), { target: { value: "2026-12-26T12:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Add task" }));
+    expect(caseService.createTask).toHaveBeenCalledWith("CASE-2026-00001", {
+      title: "Check records", dueAt: new Date("2026-12-26T12:00").toISOString(), version: 3,
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Complete task" }));
+    expect(caseService.completeTask).toHaveBeenCalledWith("CASE-2026-00001", 8, 4);
+    expect(await screen.findByText(/Check records.*Completed/)).toBeInTheDocument();
+  });
+
+  it("records unverified evidence metadata with the case version", async () => {
+    const withEvidence = { ...detail, canAddEvidence: true, alerts: [], evidence: [] };
+    caseService.getCase.mockResolvedValue({ data: withEvidence });
+    caseService.addEvidence.mockResolvedValue({ data: { ...withEvidence, evidence: [{
+      id: 2, fileName: "statement.pdf", externalReference: "DOC-1", verificationStatus: "UNVERIFIED",
+      addedByName: "Tester", addedAt: T,
+    }] } });
+    open("/investigations/CASE-2026-00001/evidence");
+    await userEvent.type(await screen.findByLabelText("File name"), "statement.pdf");
+    await userEvent.type(screen.getByLabelText("External reference"), "DOC-1");
+    await userEvent.type(screen.getByLabelText(/Declared SHA-256/), "a".repeat(64));
+    await userEvent.click(screen.getByRole("button", { name: "Record metadata" }));
+    expect(caseService.addEvidence).toHaveBeenCalledWith("CASE-2026-00001", {
+      fileName: "statement.pdf", externalReference: "DOC-1", declaredSha256: "a".repeat(64), version: 3,
+    });
+    expect(await screen.findByText(/statement.pdf — DOC-1 — UNVERIFIED/)).toBeInTheDocument();
+    expect(screen.getByText(/files are not uploaded or retrieved/)).toBeInTheDocument();
+  });
+
+  it("records an independent decision without closing the case", async () => {
+    const pending = { ...detail, canRecordDecision: true, decisions: [], summary: { ...summary, status: "PENDING_APPROVAL" } };
+    caseService.getCase.mockResolvedValue({ data: pending });
+    caseService.recordDecision.mockResolvedValue({ data: { ...pending, canRecordDecision: false, decisions: [{
+      id: 1, decision: "NO_FILING", rationale: "No further reporting is required.", decidedByName: "Manager", decidedAt: T,
+    }] } });
+    open("/investigations/CASE-2026-00001");
+    await userEvent.type(await screen.findByLabelText("Rationale (at least 20 characters)"), "No further reporting is required.");
+    await userEvent.click(screen.getByRole("button", { name: "Record decision" }));
+    expect(caseService.recordDecision).toHaveBeenCalledWith("CASE-2026-00001", {
+      decision: "NO_FILING", rationale: "No further reporting is required.", version: 3,
+    });
+    expect(await screen.findByText(/No further reporting is required/)).toBeInTheDocument();
   });
 
   it("reloads the case after a conflict so the next attempt uses the current version", async () => {
