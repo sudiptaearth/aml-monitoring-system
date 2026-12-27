@@ -24,6 +24,10 @@ public final class RuleChangeValidator {
         if (current.equals(proposed)) {
             return Optional.of("Nothing has changed");
         }
+        return validate(current, proposed);
+    }
+
+    public static Optional<String> validate(JsonNode current, JsonNode proposed) {
         Optional<String> problem = compare("", current, proposed);
         if (problem.isPresent()) {
             return problem;

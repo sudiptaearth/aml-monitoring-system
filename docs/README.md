@@ -4,6 +4,12 @@
 |---|---|---|
 | [walkthrough/](walkthrough/README.md) | — | Video, flowchart and click-through guide for the main flow |
 | [technical-overview.md](technical-overview.md) | — | How the system works today: services, events, data, rules, security and audit |
+| [identity-service-api.md](identity-service-api.md) | — | Identity service requests, responses and Postman instructions |
+| [customer-risk-api.md](customer-risk-api.md) | — | Customer risk review and assessment requests for Postman |
+| [rule-management-api.md](rule-management-api.md) | — | Rule drafts, simulation, review and activation requests |
+| [case-evidence-and-decisions-api.md](case-evidence-and-decisions-api.md) | — | Case evidence metadata and independent decisions |
+| [dashboard-api.md](dashboard-api.md) | — | Role-filtered dashboard summary and Postman instructions |
+| [compliance-reporting-api.md](compliance-reporting-api.md) | — | Reporting workflow requests and current limitations |
 | [requirements.md](requirements.md) | 24.01 | Business requirements and functional specification (case study §1-10) |
 | [architecture.md](architecture.md) | 24.02 | Logical architecture, event flows, sequences, deployment topology |
 | [wireframes.md](wireframes.md) | 24.06 | Low-fidelity wireframes for all 20 screens |

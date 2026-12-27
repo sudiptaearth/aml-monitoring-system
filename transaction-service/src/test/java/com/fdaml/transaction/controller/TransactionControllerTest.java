@@ -4,6 +4,11 @@ import static com.fdaml.transaction.support.TestTokens.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -11,9 +16,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fdaml.transaction.events.TransactionMonitoredConsumer;
+import com.fdaml.common.dto.MonitoringResultDto;
+import com.fdaml.common.error.ApiException;
+import com.fdaml.common.error.ErrorCode;
 import com.fdaml.transaction.repository.IngestionErrorRepository;
 import com.fdaml.transaction.repository.TransactionRepository;
 import com.fdaml.transaction.service.TransactionStatusUpdater;
+import com.fdaml.transaction.service.MonitoringResultClient;
+import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,6 +32,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -44,6 +56,9 @@ class TransactionControllerTest {
 
     @Autowired
     private TransactionStatusUpdater statusUpdater;
+
+    @MockitoBean
+    private MonitoringResultClient monitoring;
 
     private static String event(String eventId, String txnId, String customer, String amount, String direction) {
         return """
@@ -171,6 +186,39 @@ class TransactionControllerTest {
         mvc.perform(get("/api/v1/transactions/TXN-404").header("Authorization", ANALYST))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void monitoringResultsRequireAnExistingTransactionAndAuthorizedRole() throws Exception {
+        ingest("k-result", event("evt-result", "TXN-RESULT", "CUS-1", "10", "OUTGOING"))
+                .andExpect(status().isCreated());
+        when(monitoring.get(eq("TXN-RESULT"), anyString())).thenReturn(new MonitoringResultDto(
+                "TXN-RESULT", "CUS-1", "MATCHED", "TM-001 v1", null,
+                Instant.parse("2026-12-01T10:00:00Z"), List.of()));
+
+        mvc.perform(get("/api/v1/transactions/TXN-RESULT/monitoring-results").header("Authorization", ANALYST))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value("TXN-RESULT"))
+                .andExpect(jsonPath("$.outcome").value("MATCHED"));
+        mvc.perform(get("/api/v1/transactions/TXN-RESULT/monitoring-results").header("Authorization", ADMIN))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/transactions/TXN-RESULT/monitoring-results"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/transactions/UNKNOWN/monitoring-results").header("Authorization", ANALYST))
+                .andExpect(status().isNotFound());
+        verify(monitoring).get(eq("TXN-RESULT"), anyString());
+        verifyNoMoreInteractions(monitoring);
+    }
+
+    @Test
+    void pendingMonitoringReturnsNotFound() throws Exception {
+        ingest("k-pending", event("evt-pending", "TXN-PENDING", "CUS-1", "10", "OUTGOING"))
+                .andExpect(status().isCreated());
+        when(monitoring.get(eq("TXN-PENDING"), anyString()))
+                .thenThrow(new ApiException(ErrorCode.NOT_FOUND, "No monitoring result is available"));
+        mvc.perform(get("/api/v1/transactions/TXN-PENDING/monitoring-results").header("Authorization", ANALYST))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("No monitoring result is available"));
     }
 
     @Test

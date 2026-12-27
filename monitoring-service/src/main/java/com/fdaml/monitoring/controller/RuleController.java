@@ -2,11 +2,15 @@ package com.fdaml.monitoring.controller;
 
 import com.fdaml.common.audit.Actor;
 import com.fdaml.monitoring.dto.PageResponse;
+import com.fdaml.monitoring.dto.CreateRuleRequest;
 import com.fdaml.monitoring.dto.ProposeRuleChangeRequest;
 import com.fdaml.monitoring.dto.RuleDecisionRequest;
 import com.fdaml.monitoring.dto.RuleDto;
+import com.fdaml.monitoring.dto.RuleSimulationDto;
+import com.fdaml.monitoring.dto.RuleSimulationRequest;
 import com.fdaml.monitoring.repository.RuleVersionRepository;
 import com.fdaml.monitoring.service.RuleChangeService;
+import com.fdaml.monitoring.service.RuleSimulationService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -30,10 +34,19 @@ public class RuleController {
 
     private final RuleVersionRepository rules;
     private final RuleChangeService changes;
+    private final RuleSimulationService simulations;
 
-    public RuleController(RuleVersionRepository rules, RuleChangeService changes) {
+    public RuleController(RuleVersionRepository rules, RuleChangeService changes, RuleSimulationService simulations) {
         this.rules = rules;
         this.changes = changes;
+        this.simulations = simulations;
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize(GOVERNORS)
+    public RuleDto create(@Valid @RequestBody CreateRuleRequest request, @AuthenticationPrincipal Jwt jwt) {
+        return changes.create(Actor.of(jwt.getSubject(), jwt.getClaims()), request);
     }
 
     @GetMapping
@@ -56,5 +69,23 @@ public class RuleController {
     public RuleDto decide(@PathVariable String ruleCode, @PathVariable int version,
                           @Valid @RequestBody RuleDecisionRequest request, @AuthenticationPrincipal Jwt jwt) {
         return changes.decide(Actor.of(jwt.getSubject(), jwt.getClaims()), ruleCode, version, request.approve());
+    }
+
+    @PostMapping("/{ruleCode}/submit-review")
+    @PreAuthorize(GOVERNORS)
+    public RuleDto submit(@PathVariable String ruleCode, @AuthenticationPrincipal Jwt jwt) {
+        return changes.submit(Actor.of(jwt.getSubject(), jwt.getClaims()), ruleCode);
+    }
+
+    @PostMapping("/{ruleCode}/activate")
+    @PreAuthorize(GOVERNORS)
+    public RuleDto activate(@PathVariable String ruleCode, @AuthenticationPrincipal Jwt jwt) {
+        return changes.activate(Actor.of(jwt.getSubject(), jwt.getClaims()), ruleCode);
+    }
+
+    @PostMapping("/{ruleCode}/simulate")
+    @PreAuthorize(GOVERNORS)
+    public RuleSimulationDto simulate(@PathVariable String ruleCode, @Valid @RequestBody RuleSimulationRequest request) {
+        return simulations.simulate(ruleCode, request);
     }
 }

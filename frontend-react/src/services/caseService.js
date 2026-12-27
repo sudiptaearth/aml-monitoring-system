@@ -14,4 +14,23 @@ export const caseService = {
   changeStatus: (id, { toStatus, reasonCode, rationale, version }) =>
     apiClient.post(`${casePath(id)}/status-changes`, { toStatus, reasonCode, rationale, version }),
   addNote: (id, body) => apiClient.post(`${casePath(id)}/notes`, { body }),
+  addEvidence: (id, payload) => apiClient.post(`${casePath(id)}/evidence`, payload),
+  listEvidenceFiles: (id) => apiClient.get(`${casePath(id)}/evidence-files`),
+  uploadEvidenceFile: (id, file, version, documentId) => {
+    const body = new FormData();
+    body.append("file", file);
+    const suffix = documentId ? `/${encodeURIComponent(documentId)}/versions` : "";
+    return apiClient.post(`${casePath(id)}/evidence-files${suffix}`, body, {
+      params: { caseVersion: version }, timeout: 45000, headers: { "Content-Type": undefined },
+    });
+  },
+  downloadEvidenceFile: (id, documentId, version) =>
+    apiClient.get(`${casePath(id)}/evidence-files/${encodeURIComponent(documentId)}/versions/${version}`, {
+      responseType: "blob", headers: { Accept: "application/octet-stream, application/json" }, timeout: 45000,
+    }),
+  recordDecision: (id, payload) => apiClient.post(`${casePath(id)}/decisions`, payload),
+  createTask: (id, payload) => apiClient.post(`${casePath(id)}/tasks`, payload),
+  completeTask: (id, taskId, version) =>
+    apiClient.post(`${casePath(id)}/tasks/${encodeURIComponent(taskId)}/complete`, { version }),
+  getTaskReminders: (params) => apiClient.get("/tasks/reminders", { params }),
 };

@@ -4,6 +4,34 @@ server:
 spring:
   application:
     name: compliance-reporting-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/reporting_db
+    username: reporting_svc
+    password: reporting_dev_pw
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: localhost:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        max.block.ms: 2000
+
+fdaml:
+  audit:
+    kafka-enabled: true
+  security:
+    jwt:
+      secret: ${FDAML_JWT_SECRET:dev-only-fdaml-jwt-secret-change-me-0123456789}
+      issuer: fdaml-identity
+      audience: fdaml-api
 
 management:
   endpoints:
@@ -33,5 +61,3 @@ logging:
   pattern:
     level: "%5p [${spring.application.name},%X{correlationId:-}]"
 
-# Database schema for this service: reporting_db (MySQL 8, created by infra/mysql/init).
-# The datasource, JPA and Flyway settings are added in the phase that builds this service.

@@ -2,14 +2,19 @@ package com.fdaml.casemgmt.controller;
 
 import com.fdaml.casemgmt.config.CaseProperties.Assignee;
 import com.fdaml.casemgmt.dto.AddNoteRequest;
+import com.fdaml.casemgmt.dto.AddEvidenceRequest;
 import com.fdaml.casemgmt.dto.AssignCaseRequest;
 import com.fdaml.casemgmt.dto.CaseCounts;
+import com.fdaml.casemgmt.dto.CaseAnalytics;
 import com.fdaml.casemgmt.dto.CaseDetail;
 import com.fdaml.casemgmt.dto.CaseSearchCriteria;
 import com.fdaml.casemgmt.dto.CaseSummary;
 import com.fdaml.casemgmt.dto.ChangeStatusRequest;
 import com.fdaml.casemgmt.dto.CreateCaseRequest;
+import com.fdaml.casemgmt.dto.CreateTaskRequest;
+import com.fdaml.casemgmt.dto.CompleteTaskRequest;
 import com.fdaml.casemgmt.dto.PageResponse;
+import com.fdaml.casemgmt.dto.RecordDecisionRequest;
 import com.fdaml.casemgmt.entity.CasePriority;
 import com.fdaml.casemgmt.entity.CaseStatus;
 import com.fdaml.casemgmt.security.Actor;
@@ -69,6 +74,13 @@ public class CaseController {
         return service.counts(Actor.from(jwt));
     }
 
+    @GetMapping("/analytics")
+    @PreAuthorize("hasAnyRole('SENIOR_INVESTIGATOR','COMPLIANCE_MANAGER','AUDITOR',"
+            + "'READ_ONLY_MANAGEMENT','COMPLIANCE_ADMIN')")
+    public CaseAnalytics analytics() {
+        return service.analytics();
+    }
+
     @GetMapping("/assignees")
     public List<Assignee> assignees() {
         return service.assignees();
@@ -106,5 +118,29 @@ public class CaseController {
     public CaseDetail addNote(@PathVariable String caseId, @Valid @RequestBody AddNoteRequest request,
                               @AuthenticationPrincipal Jwt jwt) {
         return service.addNote(Actor.from(jwt), caseId, request.body());
+    }
+
+    @PostMapping("/{caseId}/evidence")
+    public CaseDetail addEvidence(@PathVariable String caseId, @Valid @RequestBody AddEvidenceRequest request,
+                                  @AuthenticationPrincipal Jwt jwt) {
+        return service.addEvidence(Actor.from(jwt), caseId, request);
+    }
+
+    @PostMapping("/{caseId}/tasks")
+    public CaseDetail createTask(@PathVariable String caseId, @Valid @RequestBody CreateTaskRequest request,
+                                 @AuthenticationPrincipal Jwt jwt) {
+        return service.createTask(Actor.from(jwt), caseId, request);
+    }
+
+    @PostMapping("/{caseId}/tasks/{taskId}/complete")
+    public CaseDetail completeTask(@PathVariable String caseId, @PathVariable Long taskId,
+                                   @Valid @RequestBody CompleteTaskRequest request, @AuthenticationPrincipal Jwt jwt) {
+        return service.completeTask(Actor.from(jwt), caseId, taskId, request.version());
+    }
+
+    @PostMapping("/{caseId}/decisions")
+    public CaseDetail recordDecision(@PathVariable String caseId, @Valid @RequestBody RecordDecisionRequest request,
+                                     @AuthenticationPrincipal Jwt jwt) {
+        return service.recordDecision(Actor.from(jwt), caseId, request);
     }
 }

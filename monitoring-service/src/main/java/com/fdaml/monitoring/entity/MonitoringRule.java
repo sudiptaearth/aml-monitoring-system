@@ -34,6 +34,13 @@ public class MonitoringRule {
     protected MonitoringRule() {
     }
 
+    public MonitoringRule(String ruleCode, String ruleName, String description, RuleType ruleType) {
+        this.ruleCode = ruleCode;
+        this.ruleName = ruleName;
+        this.description = description;
+        this.ruleType = ruleType;
+    }
+
     public Long getId() {
         return id;
     }

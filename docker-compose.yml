@@ -4,11 +4,11 @@
 #   docker compose up -d --build      # then start everything
 #
 # The business services share one container (business-services), which keeps the whole stack near 1.5 GB of memory.
-# One container per service, as in a real environment, plus the evidence store and the compliance-reporting stub,
+# One container per service, as in a real environment,
 # needs about 3.5 GB:   SEPARATE=1 ./run.sh
 #
 # Portal: http://localhost:3000   Gateway: http://localhost:8080   Eureka: http://localhost:8761
-# Kafka (host access): localhost:9094   Evidence storage (S3 API, separate mode only): http://localhost:8333
+# Kafka (host access): localhost:9094   Evidence storage (S3 API): http://localhost:8333
 # Development credentials only. Override them in .env (see .env.example); never reuse them anywhere real.
 
 name: fd-aml
@@ -126,7 +126,6 @@ services:
     restart: "no"
 
   object-storage:
-    profiles: [separate]
     # Private, S3-compatible evidence storage (SeaweedFS). MinIO stopped publishing community images,
     # see docs/adr/0004-evidence-object-storage.md. There is no anonymous access: the services use the
     # scoped credentials in infra/seaweedfs/s3.json.
@@ -146,7 +145,6 @@ services:
       start_period: 20s
 
   object-storage-init:
-    profiles: [separate]
     # Creates the private evidence bucket, then exits.
     image: chrislusf/seaweedfs:4.59
     depends_on:
@@ -193,7 +191,7 @@ services:
 
   # ---------- business services ----------
   business-services:
-    # The seven services below in one JVM, which loads Spring, Hibernate and Kafka once instead of seven times.
+    # The business services share one JVM, which loads Spring, Hibernate and Kafka only once.
     # Each keeps its own port, database and Eureka entry; see local-services/.
     <<: *service
     build: { context: ., dockerfile: infra/docker/local-services.Dockerfile }
@@ -202,16 +200,25 @@ services:
       <<: *service-env
       MYSQL_ADDRESS: mysql:3306
       FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+      FDAML_EVIDENCE_STORAGE_ENABLED: ${FDAML_EVIDENCE_STORAGE_ENABLED:-false}
+      FDAML_EVIDENCE_STORAGE_ENDPOINT: ${FDAML_EVIDENCE_STORAGE_ENDPOINT:-http://object-storage:8333}
+      FDAML_EVIDENCE_STORAGE_BUCKET: ${FDAML_EVIDENCE_STORAGE_BUCKET:-fdaml-evidence}
+      FDAML_EVIDENCE_STORAGE_ACCESS_KEY: ${FDAML_EVIDENCE_STORAGE_ACCESS_KEY:-}
+      FDAML_EVIDENCE_STORAGE_SECRET_KEY: ${FDAML_EVIDENCE_STORAGE_SECRET_KEY:-}
+      FDAML_MONITORING_RISK_ENABLED: ${FDAML_MONITORING_RISK_ENABLED:-false}
+      FDAML_MONITORING_RISK_URL: ${FDAML_MONITORING_RISK_URL:-http://127.0.0.1:8082}
+      FDAML_MONITORING_RISK_KEY: ${FDAML_MONITORING_RISK_KEY:-}
       JAVA_OPTS: "-Xms64m -Xmx384m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=96m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:+ExitOnOutOfMemoryError"
     depends_on:
       discovery-server: { condition: service_healthy }
       mysql: { condition: service_healthy }
       kafka: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
+      object-storage-init: { condition: service_completed_successfully }
     healthcheck:
       test:
         - CMD-SHELL
-        - for p in 8081 8082 8083 8084 8085 8086 8088; do wget -qO /dev/null http://localhost:$$p/actuator/health || exit 1; done
+        - for p in 8081 8082 8083 8084 8085 8086 8087 8088; do wget -qO /dev/null http://localhost:$$p/actuator/health || exit 1; done
       interval: 15s
       timeout: 15s
       retries: 10
@@ -258,6 +265,7 @@ services:
       # Synthetic demo customers for local training only (see RUNNING.md).
       FDAML_DEMO_SEEDCUSTOMERS: "true"
       FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+      FDAML_MONITORING_RISK_KEY: ${FDAML_MONITORING_RISK_KEY:-}
     depends_on:
       discovery-server: { condition: service_healthy }
       mysql: { condition: service_healthy }
@@ -305,6 +313,9 @@ services:
       SPRING_DATASOURCE_USERNAME: monitoring_svc
       SPRING_DATASOURCE_PASSWORD: monitoring_dev_pw
       FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
+      FDAML_MONITORING_RISK_ENABLED: ${FDAML_MONITORING_RISK_ENABLED:-false}
+      FDAML_MONITORING_RISK_URL: ${FDAML_MONITORING_RISK_URL:-}
+      FDAML_MONITORING_RISK_KEY: ${FDAML_MONITORING_RISK_KEY:-}
     depends_on:
       discovery-server: { condition: service_healthy }
       mysql: { condition: service_healthy }
@@ -353,16 +364,17 @@ services:
       SPRING_DATASOURCE_USERNAME: case_svc
       SPRING_DATASOURCE_PASSWORD: case_dev_pw
       FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
-      EVIDENCE_STORAGE_ENDPOINT: http://object-storage:8333
-      EVIDENCE_STORAGE_BUCKET: fdaml-evidence
-      EVIDENCE_STORAGE_ACCESS_KEY: fdaml-evidence-dev
-      EVIDENCE_STORAGE_SECRET_KEY: evidence_dev_secret_change_me
+      FDAML_EVIDENCE_STORAGE_ENABLED: ${FDAML_EVIDENCE_STORAGE_ENABLED:-false}
+      FDAML_EVIDENCE_STORAGE_ENDPOINT: ${FDAML_EVIDENCE_STORAGE_ENDPOINT:-http://object-storage:8333}
+      FDAML_EVIDENCE_STORAGE_BUCKET: ${FDAML_EVIDENCE_STORAGE_BUCKET:-fdaml-evidence}
+      FDAML_EVIDENCE_STORAGE_ACCESS_KEY: ${FDAML_EVIDENCE_STORAGE_ACCESS_KEY:-}
+      FDAML_EVIDENCE_STORAGE_SECRET_KEY: ${FDAML_EVIDENCE_STORAGE_SECRET_KEY:-}
     depends_on:
       discovery-server: { condition: service_healthy }
       mysql: { condition: service_healthy }
       kafka: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
-      object-storage: { condition: service_healthy }
+      object-storage-init: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8086/actuator/health"]
       interval: 15s
@@ -378,6 +390,7 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8087
+      FDAML_JWT_SECRET: ${FDAML_JWT_SECRET:-dev-only-fdaml-jwt-secret-change-me-0123456789}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/reporting_db
       SPRING_DATASOURCE_USERNAME: reporting_svc
       SPRING_DATASOURCE_PASSWORD: reporting_dev_pw
@@ -389,7 +402,7 @@ services:
       discovery-server: { condition: service_healthy }
       mysql: { condition: service_healthy }
       kafka: { condition: service_healthy }
-      object-storage: { condition: service_healthy }
+      object-storage-init: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8087/actuator/health"]
       interval: 15s

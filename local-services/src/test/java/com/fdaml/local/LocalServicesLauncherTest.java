@@ -21,9 +21,9 @@ class LocalServicesLauncherTest {
             databases.add(settings.getProperty(name + ".spring.datasource.url"));
         }
 
-        assertThat(names).hasSize(7);
-        assertThat(ports).hasSize(7).doesNotContainNull();
-        assertThat(databases).hasSize(7).doesNotContainNull();
+        assertThat(names).hasSize(8);
+        assertThat(ports).hasSize(8).doesNotContainNull();
+        assertThat(databases).hasSize(8).doesNotContainNull();
     }
 
     @Test

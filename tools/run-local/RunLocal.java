@@ -98,11 +98,12 @@ public class RunLocal {
         SERVICES.put("monitoring-service", 8084);
         SERVICES.put("alert-service", 8085);
         SERVICES.put("case-management-service", 8086);
+        SERVICES.put("compliance-reporting-service", 8087);
         SERVICES.put("audit-service", 8088);
         SERVICES.put("api-gateway", 8080);
     }
 
-    /** The programs, in the order they start. The seven business services share one, as in the Docker setup. */
+    /** The programs, in the order they start. The business services share one, as in the Docker setup. */
     static final List<String> PROGRAMS = List.of("mysql", "kafka", "discovery", "services", "gateway");
 
     /** Set these to use a server you run yourself instead (see RUNNING.md). */
@@ -1102,7 +1103,7 @@ public class RunLocal {
             Files.move(unpacked.resolve("app.jar"), services.resolve(service + ".jar"));
             try (Stream<Path> files = Files.list(unpacked.resolve("lib"))) {
                 for (Path file : files.toList()) {
-                    Files.move(file, lib.resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                    moveLibrary(file, lib.resolve(file.getFileName()));
                 }
             }
             deleteTree(unpacked);
@@ -1120,6 +1121,21 @@ public class RunLocal {
                 } else {
                     Files.copy(file, copy);
                 }
+            }
+        }
+    }
+
+    private static void moveLibrary(Path source, Path target) throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            } catch (FileSystemException ex) {
+                if (!WINDOWS || attempt == 9) {
+                    throw ex;
+                }
+                // Windows scanners can briefly hold a newly extracted library open.
+                Thread.sleep(500);
             }
         }
     }

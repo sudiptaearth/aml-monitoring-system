@@ -19,6 +19,7 @@ import com.fdaml.common.events.Topics;
 import com.fdaml.common.events.TransactionReceivedV1;
 import com.fdaml.monitoring.events.MonitoringResultRelay;
 import com.fdaml.monitoring.repository.MonitoringResultRepository;
+import com.fdaml.monitoring.repository.RuleMatchRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -67,6 +68,8 @@ class RuleChangeTest {
     private TransactionMonitor monitor;
     @Autowired
     private MonitoringResultRepository results;
+    @Autowired
+    private RuleMatchRepository matches;
     @Autowired
     private MockMvc mvc;
 
@@ -154,6 +157,94 @@ class RuleChangeTest {
         propose(ADMIN, "TM-002", structuring.formatted("CASH_DEPOSIT", "40000", "3")).andExpect(status().isCreated());
         propose(ADMIN, "TM-404", "{}").andExpect(status().isNotFound());
         propose(bearer("USR-101", "AML_ANALYST"), "TM-001", thresholds("5")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void draftsCanBeSimulatedSubmittedAndApprovedByAnotherPerson() throws Exception {
+        String create = """
+                {"ruleCode":"TM-NEW","ruleName":"New high value rule","description":"Example rule",
+                 "ruleType":"HIGH_VALUE","severity":"HIGH","parameters":%s,"reason":"Adjust risk thresholds"}
+                """.formatted(thresholds("2000000"));
+        mvc.perform(post("/api/v1/rules").header("Authorization", ADMIN).contentType(MediaType.APPLICATION_JSON)
+                        .content(create))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.ruleVersion").value(1));
+        mvc.perform(post("/api/v1/rules").header("Authorization", ADMIN).contentType(MediaType.APPLICATION_JSON)
+                        .content(create)).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/rules/TM-NEW/activate").header("Authorization", MANAGER))
+                .andExpect(status().isConflict());
+        evaluate("SIM-1", "2500000", Instant.parse("2026-12-01T10:00:00Z"));
+        evaluate("SIM-2", "100", Instant.parse("2026-12-01T11:00:00Z"));
+        long resultCount = results.count();
+        long matchCount = matches.count();
+        String simulation = "{\"version\":1,\"dateFrom\":\"2026-12-01\",\"dateTo\":\"2026-12-01\"}";
+        mvc.perform(post("/api/v1/rules/TM-NEW/simulate").header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON).content(simulation))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.transactions").value(2))
+                .andExpect(jsonPath("$.matches").value(1)).andExpect(jsonPath("$.notEvaluated").value(0));
+        assertThat(results.count()).isEqualTo(resultCount);
+        assertThat(matches.count()).isEqualTo(matchCount);
+        mvc.perform(post("/api/v1/rules/TM-NEW/submit-review").header("Authorization", ADMIN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+        mvc.perform(post("/api/v1/rules/TM-NEW/activate").header("Authorization", ADMIN))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/rules/TM-NEW/activate").header("Authorization", MANAGER))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        mvc.perform(post("/api/v1/rules/TM-NEW/simulate").header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON).content(simulation))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/rules/TM-NEW/submit-review").header("Authorization", bearer("U", "AML_ANALYST")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void existingVersionsCanBeSavedAsDraftWithoutChangingLegacyBehaviour() throws Exception {
+        String body = "{\"parameters\":" + thresholds("2000000")
+                + ",\"reason\":\"Adjust risk thresholds\",\"saveAsDraft\":true}";
+        mvc.perform(post("/api/v1/rules/TM-001/versions").header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT"));
+        propose(MANAGER, "TM-001", thresholds("3000000")).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/rules/TM-001/submit-review").header("Authorization", ADMIN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+        mvc.perform(post("/api/v1/rules/TM-001/activate").header("Authorization", MANAGER))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        propose(ADMIN, "TM-001", thresholds("3000000"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+    }
+
+    @Test
+    void simulationUsesHistoryOutsideTheRequestedDatesWithoutWritingResults() throws Exception {
+        String parameters = """
+                {"transactionType":"CASH_DEPOSIT","currency":"INR","amountFrom":40000,"amountBelow":50000,
+                 "minimumCount":3,"windowHours":48}
+                """;
+        mvc.perform(post("/api/v1/rules/TM-002/versions").header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"parameters\":" + parameters
+                                + ",\"reason\":\"Check three deposits\",\"saveAsDraft\":true}"))
+                .andExpect(status().isCreated());
+        List<String> times = List.of("2026-11-30T23:00:00Z", "2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z");
+        for (int i = 0; i < times.size(); i++) {
+            monitor.evaluate(new TransactionReceivedV1("ev-" + i, "TX-" + i, "CUS-1", Instant.parse(times.get(i)),
+                    new BigDecimal("45000"), "INR", "CASH_DEPOSIT", "BRANCH", "INCOMING"), "corr");
+        }
+        long resultCount = results.count();
+        long matchCount = matches.count();
+        String body = "{\"version\":2,\"dateFrom\":\"2026-12-01\",\"dateTo\":\"2026-12-01\"}";
+        mvc.perform(post("/api/v1/rules/TM-002/simulate").header("Authorization", MANAGER)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.transactions").value(2))
+                .andExpect(jsonPath("$.matches").value(2));
+        assertThat(results.count()).isEqualTo(resultCount);
+        assertThat(matches.count()).isEqualTo(matchCount);
+        mvc.perform(post("/api/v1/rules/TM-002/simulate").header("Authorization", bearer("U", "AML_ANALYST"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/rules/TM-002/simulate").header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":2,\"dateFrom\":\"2026-12-02\",\"dateTo\":\"2026-12-01\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

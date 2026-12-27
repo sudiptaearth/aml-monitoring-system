@@ -83,6 +83,117 @@ function NoteForm({ onSubmit }) {
   );
 }
 
+function DecisionForm({ onSubmit }) {
+  const [decision, setDecision] = useState("NO_FILING");
+  const [rationale, setRationale] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit({ decision, rationale: rationale.trim() });
+      setRationale("");
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card" onSubmit={handleSubmit}>
+      <h2 className="h3">Record independent decision</h2>
+      <p>Recording a decision does not close the case or submit a report.</p>
+      <label className="field" htmlFor="case-decision">Decision
+        <select id="case-decision" className="input" value={decision} onChange={(e) => setDecision(e.target.value)}>
+          <option value="NO_FILING">No filing</option>
+          <option value="CONTINUE_MONITORING">Continue monitoring</option>
+          <option value="REPORT_REVIEW_NEEDED">Report review needed</option>
+        </select>
+      </label>
+      <label className="field" htmlFor="decision-rationale">Rationale (at least 20 characters)
+        <textarea id="decision-rationale" className="input" required maxLength={2000}
+          value={rationale} onChange={(e) => setRationale(e.target.value)} />
+      </label>
+      {error && <ErrorState title="Unable to record decision" error={error} />}
+      <button className="btn btn--primary" disabled={busy || rationale.trim().length < 20}>Record decision</button>
+    </form>
+  );
+}
+
+function TaskForm({ onSubmit }) {
+  const [title, setTitle] = useState("");
+  const [dueAt, setDueAt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit({ title: title.trim(), dueAt: new Date(dueAt).toISOString() });
+      setTitle("");
+      setDueAt("");
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <label className="field" htmlFor="task-title">Task
+        <input id="task-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
+      </label>
+      <label className="field" htmlFor="task-due">Due date and time
+        <input id="task-due" className="input" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} required />
+      </label>
+      {error && <ErrorState title="Unable to create task" error={error} />}
+      <button className="btn btn--secondary" disabled={busy || !title.trim() || !dueAt}>Add task</button>
+    </form>
+  );
+}
+
+function CaseTasks({ detail, onCreate, onComplete }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+
+  async function complete(taskId) {
+    setBusy(taskId);
+    setError(null);
+    try {
+      await onComplete(taskId);
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="card">
+      <h2 className="h3">Tasks</h2>
+      <p>Open tasks belong to the current case owner. Due tasks appear in their notifications.</p>
+      {detail.tasks?.length ? <ul>{detail.tasks.map((task) => (
+        <li key={task.id}>
+          {task.title} — due {formatDateTime(task.dueAt)} — {task.completedAt ? "Completed" : "Open"}
+          {!task.completedAt && detail.canManageTasks && (
+            <button type="button" className="btn btn--secondary btn--sm" disabled={busy !== null}
+              onClick={() => complete(task.id)}>Complete task</button>
+          )}
+        </li>
+      ))}</ul> : <p>No tasks yet.</p>}
+      {error && <ErrorState title="Unable to complete task" error={error} />}
+      {detail.canManageTasks && <TaskForm onSubmit={onCreate} />}
+    </div>
+  );
+}
+
 function nextStepHint(detail) {
   if (!detail.summary.ownerId) return "Assign the case to start working on it.";
   if (detail.allowedTransitions.length > 0) return null;
@@ -204,6 +315,23 @@ function CaseWorkspace({ caseId }) {
       {detail.canAddNote && (
         <div className="card">
           <NoteForm onSubmit={(body) => apply(caseService.addNote(caseId, body), "Note added.")} />
+        </div>
+      )}
+      <CaseTasks detail={detail}
+        onCreate={(task) => apply(caseService.createTask(caseId, { ...task, version: summary.version }), "Task created.")}
+        onComplete={(id) => apply(caseService.completeTask(caseId, id, summary.version), "Task completed.")} />
+      <p><Link to={`/investigations/${encodeURIComponent(caseId)}/evidence`}>View case evidence</Link></p>
+      {detail.canRecordDecision && (
+        <DecisionForm onSubmit={(change) => apply(
+          caseService.recordDecision(caseId, { ...change, version: summary.version }), "Decision recorded.",
+        )} />
+      )}
+      {detail.decisions?.length > 0 && (
+        <div className="card">
+          <h2 className="h3">Decisions</h2>
+          <ul>{detail.decisions.map((decision) => (
+            <li key={decision.id}>{humanize(decision.decision)} — {decision.rationale} ({decision.decidedByName}, {formatDateTime(decision.decidedAt)})</li>
+          ))}</ul>
         </div>
       )}
       <div className="card">

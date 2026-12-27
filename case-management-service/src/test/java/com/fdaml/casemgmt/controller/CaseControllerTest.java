@@ -59,6 +59,57 @@ class CaseControllerTest {
     }
 
     @Test
+    void caseAssignmentNotifiesOnlyItsRecipientAndCanBeMarkedRead() throws Exception {
+        String id = open(ANALYST);
+        assign(ANALYST, id, "USR-102").andExpect(status().isOk());
+        String json = mvc.perform(get("/api/v1/notifications").header("Authorization", INVESTIGATOR))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].caseId").value(id))
+                .andExpect(jsonPath("$.content[0].readAt").isEmpty())
+                .andReturn().getResponse().getContentAsString();
+        int notificationId = JsonPath.read(json, "$.content[0].id");
+        mvc.perform(get("/api/v1/notifications").header("Authorization", OTHER_ANALYST))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content", empty()));
+        mvc.perform(post("/api/v1/notifications/{id}/read", notificationId).header("Authorization", OTHER_ANALYST))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/notifications/{id}/read", notificationId).header("Authorization", INVESTIGATOR))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.readAt").isNotEmpty());
+        mvc.perform(post("/api/v1/notifications/{id}/read", notificationId).header("Authorization", INVESTIGATOR))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.readAt").isNotEmpty());
+        mvc.perform(get("/api/v1/notifications")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void taskRemindersFollowCaseOwnerAndDisappearWhenCompleted() throws Exception {
+        String id = open(ANALYST);
+        assign(ANALYST, id, "USR-101").andExpect(status().isOk());
+        long initialVersion = version(id);
+        String created = send(ANALYST, id, "tasks", "{\"title\":\"Review documents\","
+                + "\"dueAt\":\"2020-01-01T00:00:00Z\",\"version\":" + initialVersion + "}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.tasks[0].title").value("Review documents"))
+                .andReturn().getResponse().getContentAsString();
+        int taskId = JsonPath.read(created, "$.tasks[0].id");
+        send(ANALYST, id, "tasks", "{\"title\":\"Old version\",\"dueAt\":\"2020-01-01T00:00:00Z\","
+                + "\"version\":" + initialVersion + "}").andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/tasks/reminders").header("Authorization", ANALYST))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].caseId").value(id));
+        mvc.perform(get("/api/v1/tasks/reminders").header("Authorization", OTHER_ANALYST))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content", empty()));
+        assign(ANALYST, id, "USR-102").andExpect(status().isOk());
+        mvc.perform(get("/api/v1/tasks/reminders").header("Authorization", ANALYST))
+                .andExpect(jsonPath("$.content", empty()));
+        mvc.perform(get("/api/v1/tasks/reminders").header("Authorization", INVESTIGATOR))
+                .andExpect(jsonPath("$.content", hasSize(1)));
+        send(ANALYST, id, "tasks/" + taskId + "/complete", "{\"version\":" + version(id) + "}")
+                .andExpect(status().isForbidden());
+        send(INVESTIGATOR, id, "tasks/" + taskId + "/complete", "{\"version\":" + version(id) + "}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.tasks[0].completedAt").isNotEmpty());
+        mvc.perform(get("/api/v1/tasks/reminders").header("Authorization", INVESTIGATOR))
+                .andExpect(jsonPath("$.content", empty()));
+    }
+
+    @Test
     void caseFromAlertIsAssignedWorkedClosedAndReopenedWithEveryChangeAudited() throws Exception {
         String id = open(ANALYST);
         assign(ANALYST, id, "USR-101").andExpect(status().isOk())
@@ -137,6 +188,24 @@ class CaseControllerTest {
                 .andExpect(jsonPath("$.totalElements").value(0));
         mvc.perform(get("/api/v1/cases?open=true").header("Authorization", MANAGER))
                 .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    void caseAnalyticsShowsDailyOpeningsClosuresAndOpenAgeing() throws Exception {
+        String closed = open(ANALYST);
+        assign(ANALYST, closed, "USR-101");
+        move(ANALYST, closed, "UNDER_INVESTIGATION", null, null);
+        move(ANALYST, closed, "PENDING_APPROVAL", "RECOMMEND_NO_ACTION", WHY);
+        move(MANAGER, closed, "CLOSED_REVIEWED", "NO_CONCERN", WHY).andExpect(status().isOk());
+        open(ANALYST, "AL-10083");
+        mvc.perform(get("/api/v1/cases/analytics").header("Authorization", ANALYST))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/cases/analytics").header("Authorization", MANAGER))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.daily.length()").value(30))
+                .andExpect(jsonPath("$.daily[29].opened").value(2))
+                .andExpect(jsonPath("$.daily[29].closures").value(1))
+                .andExpect(jsonPath("$.ageing.under7Days").value(1))
+                .andExpect(jsonPath("$.ageing.days7To30").value(0));
     }
 
     @Test
@@ -248,6 +317,79 @@ class CaseControllerTest {
                     .andExpect(status().isForbidden());
         }
         mvc.perform(get("/api/v1/cases")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void evidenceMetadataIsUnverifiedAndFollowsCaseAccessAndVersionRules() throws Exception {
+        String id = open(ANALYST);
+        assign(ANALYST, id, "USR-101");
+        long current = version(id);
+        String checksum = "a".repeat(64);
+        String body = "{\"fileName\":\"statement.pdf\",\"externalReference\":\"EVIDENCE-123\","
+                + "\"declaredSha256\":\"" + checksum + "\",\"version\":" + current + "}";
+        audit.clear();
+        send(ANALYST, id, "evidence", body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidence[0].fileName").value("statement.pdf"))
+                .andExpect(jsonPath("$.evidence[0].declaredSha256").value(checksum))
+                .andExpect(jsonPath("$.evidence[0].verificationStatus").value("UNVERIFIED"));
+        assertThat(audit.events()).singleElement().satisfies(e -> {
+            assertThat(e.action()).isEqualTo("CASE_EVIDENCE_ADDED");
+            assertThat(e.toString()).doesNotContain("statement.pdf", checksum, "EVIDENCE-123");
+        });
+        send(ANALYST, id, "evidence", body).andExpect(status().isConflict());
+        send(OTHER_ANALYST, id, "evidence", body).andExpect(status().isNotFound());
+        send(ANALYST, id, "evidence", body.replace(checksum, "not-a-hash"))
+                .andExpect(status().isBadRequest());
+        move(ANALYST, id, "UNDER_INVESTIGATION", null, null);
+        move(ANALYST, id, "PENDING_APPROVAL", "RECOMMEND_NO_ACTION", WHY);
+        send(ANALYST, id, "evidence", body.replace("\"version\":" + current, "\"version\":" + version(id)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void decisionRequiresAnIndependentManagerAndDoesNotCloseTheCase() throws Exception {
+        String id = open(ANALYST);
+        assign(ANALYST, id, "USR-101");
+        String request = "{\"decision\":\"NO_FILING\",\"rationale\":\"The investigation found no concern.\","
+                + "\"version\":%d}";
+        send(MANAGER, id, "decisions", request.formatted(version(id))).andExpect(status().isConflict());
+        move(ANALYST, id, "UNDER_INVESTIGATION", null, null);
+        move(INVESTIGATOR, id, "PENDING_APPROVAL", "RECOMMEND_NO_ACTION", WHY);
+        long submittedVersion = version(id);
+        send(INVESTIGATOR, id, "decisions", request.formatted(submittedVersion)).andExpect(status().isForbidden());
+        send(ANALYST, id, "decisions", request.formatted(submittedVersion)).andExpect(status().isForbidden());
+        send(MANAGER, id, "decisions", request.formatted(submittedVersion).replace(
+                "The investigation found no concern.", "short")).andExpect(status().isBadRequest());
+        audit.clear();
+        send(MANAGER, id, "decisions", request.formatted(submittedVersion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$.decisions[0].decision").value("NO_FILING"))
+                .andExpect(jsonPath("$.canRecordDecision").value(false));
+        assertThat(audit.events()).singleElement().satisfies(e -> {
+            assertThat(e.action()).isEqualTo("CASE_DECISION_RECORDED");
+            assertThat(e.reasonCode()).isEqualTo("NO_FILING");
+            assertThat(e.toString()).doesNotContain("The investigation found no concern.");
+        });
+        send(MANAGER, id, "decisions", request.formatted(version(id))).andExpect(status().isConflict());
+        move(MANAGER, id, "CLOSED_REVIEWED", "NO_CONCERN", WHY).andExpect(status().isOk());
+        send(MANAGER, id, "decisions", request.formatted(version(id))).andExpect(status().isConflict());
+    }
+
+    @Test
+    void managerWhoSubmittedCannotDecideAndANewSubmissionAllowsANewDecision() throws Exception {
+        String id = open(ANALYST);
+        assign(ANALYST, id, "USR-101");
+        move(ANALYST, id, "UNDER_INVESTIGATION", null, null);
+        move(MANAGER, id, "PENDING_APPROVAL", "RECOMMEND_NO_ACTION", WHY);
+        String otherManager = bearer("USR-200", "COMPLIANCE_MANAGER");
+        String request = "{\"decision\":\"REPORT_REVIEW_NEEDED\","
+                + "\"rationale\":\"Further independent report review is required.\",\"version\":%d}";
+        send(MANAGER, id, "decisions", request.formatted(version(id))).andExpect(status().isForbidden());
+        send(otherManager, id, "decisions", request.formatted(version(id))).andExpect(status().isOk());
+        move(MANAGER, id, "UNDER_INVESTIGATION", "MORE_EVIDENCE_NEEDED", WHY).andExpect(status().isOk());
+        move(ANALYST, id, "PENDING_APPROVAL", "RECOMMEND_REPORT_REVIEW", WHY).andExpect(status().isOk());
+        send(MANAGER, id, "decisions", request.formatted(version(id))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.decisions", hasSize(2)));
     }
 
     private void expectCount(String param, String value, int count) throws Exception {

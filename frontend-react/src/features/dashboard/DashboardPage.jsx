@@ -8,7 +8,7 @@ import { useApiQuery } from "../../hooks/useApiQuery";
 import { useAuth } from "../../hooks/useAuth";
 import { alertService } from "../../services/alertService";
 import { caseService } from "../../services/caseService";
-import { transactionService } from "../../services/transactionService";
+import { dashboardService } from "../../services/dashboardService";
 
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "INFORMATIONAL"];
 const QUEUE_SIZE = 5;
@@ -111,8 +111,7 @@ function caseItem(c) {
 }
 
 /**
- * Screen 2 (§11, §12). Each service reports its own counts, so when one is down
- * the rest of the page still works.
+ * Screen 2 (§11, §12). The summary identifies unavailable sections separately.
  */
 export function DashboardPage() {
   const { hasAnyRole } = useAuth();
@@ -122,9 +121,10 @@ export function DashboardPage() {
   // Fraud analysts don't work with cases at all, so they don't see case counts either.
   const seesCases = hasAnyRole(ROLE_GROUPS.ANY.filter((r) => r !== ROLES.FRAUD_ANALYST));
 
-  const alerts = useApiQuery(() => alertService.getSummary());
-  const cases = useApiQuery(() => caseService.getSummary(), [], { enabled: seesCases });
-  const transactions = useApiQuery(() => transactionService.getSummary());
+  const summary = useApiQuery(() => dashboardService.getSummary());
+  const alerts = summary.data?.alerts;
+  const cases = summary.data?.cases;
+  const transactions = summary.data?.transactions;
   const topAlerts = useApiQuery(
     () => alertService.getAlerts({ status: "OPEN", sort: "severity,desc", page: 0, size: QUEUE_SIZE }),
     [],
@@ -136,52 +136,54 @@ export function DashboardPage() {
     { enabled: worksCases },
   );
 
-  const summaries = [alerts, transactions, ...(seesCases ? [cases] : [])];
-  const failed = summaries.filter((q) => q.error);
+  const unavailable = summary.data?.unavailableSections ?? [];
+  const summaryError = summary.error ?? (unavailable.length
+    ? { message: `Unavailable: ${unavailable.filter((s) => ["alerts", "cases", "transactions"].includes(s)).join(", ")}.` }
+    : null);
   const link = (allowed, to) => (allowed ? to : undefined);
 
   return (
     <section className="page" aria-labelledby="page-title">
       <PageHeader title={SCREENS.dashboard.title} subtitle={SCREENS.dashboard.purpose} />
-      {summaries.some((q) => q.loading) && <LoadingState label="Loading overview…" />}
-      {failed.length > 0 && (
+      {summary.loading && <LoadingState label="Loading overview…" />}
+      {summaryError && (
         <ErrorState
-          error={failed[0].error}
+          error={summaryError}
           title="Some numbers could not be loaded"
-          onRetry={() => failed.forEach((q) => q.reload())}
+          onRetry={summary.reload}
         />
       )}
       <div className="kpi-grid">
         <KpiCard
           label="Open alerts"
-          value={alerts.data?.open}
-          hint={alerts.data && `${count(alerts.data.unassigned)} unassigned`}
+          value={alerts?.open}
+          hint={alerts && `${count(alerts.unassigned)} unassigned`}
           to={link(readsAlerts, "/alerts?status=OPEN")}
         />
         {seesCases && (
           <>
             <KpiCard
               label="Open cases"
-              value={cases.data?.open}
-              hint={cases.data && `${count(cases.data.unassigned)} unassigned`}
+              value={cases?.open}
+              hint={cases && `${count(cases.unassigned)} unassigned`}
               to={link(worksCases, "/cases?status=OPEN")}
             />
             <KpiCard
               label="Cases waiting for approval"
-              value={cases.data?.pendingApproval}
+              value={cases?.pendingApproval}
               to={link(worksCases, "/cases?status=PENDING_APPROVAL")}
             />
           </>
         )}
         <KpiCard
           label="Transactions"
-          value={transactions.data?.total}
-          hint={transactions.data && `${count(transactions.data.monitored)} checked, ${count(transactions.data.waiting)} waiting`}
+          value={transactions?.total}
+          hint={transactions && `${count(transactions.monitored)} checked, ${count(transactions.waiting)} waiting`}
           to={link(hasAnyRole(ROLE_GROUPS.ANALYSTS), "/transactions")}
         />
         <KpiCard
           label="Transactions that matched a rule"
-          value={transactions.data?.matched}
+          value={transactions?.matched}
           to={link(hasAnyRole(ROLE_GROUPS.ANALYSTS), "/transactions?monitoringOutcome=MATCHED")}
         />
       </div>
@@ -190,7 +192,7 @@ export function DashboardPage() {
           <h2 id="severity-title" className="h3">
             Open alerts by severity
           </h2>
-          {alerts.data ? <OpenBySeverity counts={alerts.data.openBySeverity} linked={readsAlerts} /> : <p className="muted">—</p>}
+          {alerts ? <OpenBySeverity counts={alerts.openBySeverity} linked={readsAlerts} /> : <p className="muted">—</p>}
         </section>
         {readsAlerts && (
           <WorkList title="Most severe open alerts" query={topAlerts} emptyMessage="No open alerts." item={alertItem} />

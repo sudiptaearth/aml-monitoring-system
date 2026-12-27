@@ -21,6 +21,10 @@ public class CaseAudit {
     public static final String CASE_ALERT_LINKED = "CASE_ALERT_LINKED";
     public static final String CASE_ASSIGNED = "CASE_ASSIGNED";
     public static final String CASE_NOTE_ADDED = "CASE_NOTE_ADDED";
+    public static final String CASE_EVIDENCE_ADDED = "CASE_EVIDENCE_ADDED";
+    public static final String CASE_DECISION_RECORDED = "CASE_DECISION_RECORDED";
+    public static final String CASE_TASK_CREATED = "CASE_TASK_CREATED";
+    public static final String CASE_TASK_COMPLETED = "CASE_TASK_COMPLETED";
 
     private static final String ENTITY_CASE = "CASE";
     private static final String ENTITY_ALERT = "ALERT";

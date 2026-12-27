@@ -6,8 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Compliance Reporting Service: Report drafting, review, approval, submission tracking and amendments (§4.6, §9).
  *
- * <p>Phase 0 skeleton. Persistence (Spring Data JPA, Flyway, schema reporting_db), security and
- * Kafka wiring arrive in the phase that builds this service; see docs/delivery-plan.md.
+ * <p>Provides dashboard summaries and report workflows.
  */
 @SpringBootApplication
 public class ComplianceReportingServiceApplication {

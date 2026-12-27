@@ -6,5 +6,6 @@ import jakarta.validation.constraints.Size;
 import tools.jackson.databind.JsonNode;
 
 /** The rule's full parameters with new values, and why they should change. */
-public record ProposeRuleChangeRequest(@NotNull JsonNode parameters, @NotBlank @Size(min = 10, max = 500) String reason) {
+public record ProposeRuleChangeRequest(@NotNull JsonNode parameters, @NotBlank @Size(min = 10, max = 500) String reason,
+                                       Boolean saveAsDraft) {
 }

@@ -106,6 +106,16 @@ class AlertFlowTest {
     }
 
     @Test
+    void riskMatchesCreateOneAlertPerTransactionAndStillDeduplicateRedelivery() {
+        String first = message("risk-1", "CUS-1", "RISK-001", "HIGH", 0, "T1");
+        receive(first);
+        receive(first);
+        receive(message("risk-2", "CUS-1", "RISK-001", "HIGH", 0, "T2"));
+        assertThat(alerts.count()).isEqualTo(2);
+        verify(publisher, times(2)).publish(any(), any());
+    }
+
+    @Test
     void anotherCustomerRuleOrPeriodOrAClosedAlertOpensANewOne() {
         receive(message("m1", "CUS-1", "TM-002", "HIGH", 0, "T1"));
         receive(message("m2", "CUS-2", "TM-002", "HIGH", 0, "T2"));
@@ -153,5 +163,16 @@ class AlertFlowTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/alerts/AL-99999").header("Authorization", ANALYST)).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/alerts/nonsense").header("Authorization", ANALYST)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void dailyAnalyticsCountsCreatedAlertsAndRequiresMetricsRole() throws Exception {
+        receive(message("m1", "CUS-1", "TM-002", "HIGH", 0, "T1"));
+        mvc.perform(get("/api/v1/alerts/analytics").header("Authorization", ANALYST))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/alerts/analytics")
+                        .header("Authorization", bearer("USR-1", "READ_ONLY_MANAGEMENT")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.daily.length()").value(30))
+                .andExpect(jsonPath("$.daily[29].created").value(1));
     }
 }

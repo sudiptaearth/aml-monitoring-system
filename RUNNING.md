@@ -72,12 +72,12 @@ After code changes, just run `./run.sh` again: it rebuilds and restarts only wha
 
 ### One container for the services, or one each
 
-To save memory, the seven business services (identity, customer risk, transaction, monitoring, alert, case, audit) run
-together in one container, `business-services`. Each still has its own code, port, database and entry in Eureka, and
+To save memory, the eight business services (identity, customer risk, transaction, monitoring, alert, case, reporting,
+audit) run together in one container, `business-services`. Each has its own code, port and entry in Eureka, and
 `./run.sh logs alert-service` still shows only that service.
 
 `SEPARATE=1 ./run.sh` runs one container per service instead, as a real environment would. It also starts the evidence
-store and the empty compliance-reporting service, which no feature uses yet. That is 14 containers, about 3.5 GB; give
+store. That is 14 containers, about 3.5 GB; give
 Docker 6 GB. Add `SEPARATE=1` to `status`, `logs` and `diagnose` too. You can switch either way: the data is kept.
 
 | Memory after loading 5,000 transactions | Before | Now |
@@ -130,7 +130,7 @@ a real environment must not turn on `fdaml.demo.seed-users`.
 
 ## Run without Docker (Windows)
 
-`run-local.cmd` starts the same parts as the Docker setup directly on Windows: MySQL 8, Kafka, Eureka, the seven services,
+`run-local.cmd` starts the same parts as the Docker setup directly on Windows: MySQL 8, Kafka, Eureka, the eight services,
 the gateway and the portal. Together they use about 1.3 GB of memory. You don't need Docker, WSL or administrator rights.
 
 ### What it needs
@@ -284,12 +284,21 @@ administrator, auditor. The [walkthrough folder](docs/walkthrough/README.md) als
 
 ## What is not built yet
 
-These are left out of the menu, and their pages say "Not built yet" if you type the address:
+The reporting workflow and CSV/PDF exports are implemented, but submission is simulated.
+The analytics page shows an operational snapshot, 30-day alert and case trends, and case ageing; false-positive
+rates are not implemented. Case tasks and in-app due reminders are available; email or push reminders and system
+settings are not implemented.
 
-- Compliance reports, analytics charts, notifications and system settings.
-- Uploading documents as evidence. The Evidence tab shows alerts and transactions only.
-- Testing a rule on past data before it goes live, and creating new rule types.
-- Changing a customer's risk rating. Ratings are seeded and shown read-only.
+- Uploaded evidence files and versions require explicitly configured storage. A private local-directory option is
+  available for synthetic development data only; the case-study design requires object storage. The separate legacy
+  evidence-metadata records remain unverified. Malware scanning is not implemented.
+- Risk reviews and assessments can be recorded, but review completion and linking reviews to assessments are not yet
+  implemented. Risk-based transaction screening is available but disabled by default and uses a fixed High/Very High
+  policy; it is not configurable through the rule-approval workflow.
+- Rule simulation is available, but version comparisons and false-positive estimates are not implemented.
+
+Configure the optional evidence and risk features as described in [the deployment guide](docs/deployment.md). They
+are not enabled automatically when the project starts.
 
 Known limits:
 

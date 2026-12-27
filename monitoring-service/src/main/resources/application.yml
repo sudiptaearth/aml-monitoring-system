@@ -51,6 +51,10 @@ fdaml:
       audience: fdaml-api
   monitoring:
     kafka-enabled: true
+    customer-risk:
+      enabled: ${FDAML_MONITORING_RISK_ENABLED:false}
+      url: ${FDAML_MONITORING_RISK_URL:http://127.0.0.1:8082}
+      key: ${FDAML_MONITORING_RISK_KEY:}
 
 management:
   endpoints:

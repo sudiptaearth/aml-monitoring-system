@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -29,6 +30,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.KafkaException;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,6 +52,8 @@ class TransactionMonitorTest {
     private JdbcTemplate jdbc;
     @Autowired
     private MockMvc mvc;
+    @MockitoBean
+    private CustomerRiskClient customerRisk;
 
     private static TransactionReceivedV1 event(String id, String type, String amount, String currency, String time) {
         return new TransactionReceivedV1("ev-" + id, id, "CUS-1", Instant.parse(time), new BigDecimal(amount), currency,
@@ -58,6 +62,64 @@ class TransactionMonitorTest {
 
     private static String message(TransactionReceivedV1 event) {
         return JSON.writeValueAsString(EventEnvelope.wrap(event, "transaction-service", "corr-1"));
+    }
+
+    @Test
+    void highCustomerRiskCreatesAMatchWithTheRiskSnapshot() {
+        when(customerRisk.enabled()).thenReturn(true);
+        when(customerRisk.current("CUS-1")).thenReturn(new CustomerRiskClient.Snapshot(
+                "CUS-1", 71, "HIGH", "risk-v1", Instant.parse("2026-12-01T00:00:00Z")));
+        var txn = event("RISK-T1", "WIRE", "1", "INR", "2026-12-01T10:00:00Z");
+        monitor.evaluate(txn, "corr");
+        monitor.evaluate(txn, "corr");
+        assertThat(monitor.unpublishedMatches("RISK-T1")).singleElement().satisfies(m -> {
+            assertThat(m.ruleCode()).isEqualTo("RISK-001");
+            assertThat(m.parameters()).contains("\"riskScore\":71", "\"riskBand\":\"HIGH\"");
+            assertThat(m.transactions()).singleElement().satisfies(t ->
+                    assertThat(t.transactionId()).isEqualTo("RISK-T1"));
+        });
+        assertThat(results.findAll()).singleElement().satisfies(r ->
+                assertThat(r.getOutcome()).isEqualTo("MATCHED"));
+    }
+
+    @Test
+    void unavailableCustomerRiskRollsBackMonitoringForRetry() {
+        when(customerRisk.enabled()).thenReturn(true);
+        when(customerRisk.current("CUS-1")).thenThrow(new IllegalStateException("risk unavailable"));
+        var txn = event("RISK-T2", "WIRE", "1", "INR", "2026-12-01T10:00:00Z");
+        assertThatThrownBy(() -> monitor.evaluate(txn, "corr")).isInstanceOf(IllegalStateException.class);
+        assertThat(results.count()).isZero();
+        assertThat(matches.count()).isZero();
+    }
+
+    @Test
+    void veryHighRiskMatchesButLowAndMediumRiskDoNot() {
+        when(customerRisk.enabled()).thenReturn(true);
+        when(customerRisk.current("CUS-1")).thenReturn(
+                new CustomerRiskClient.Snapshot("CUS-1", 25, "LOW", "v1", Instant.now()),
+                new CustomerRiskClient.Snapshot("CUS-1", 45, "MEDIUM", "v1", Instant.now()),
+                new CustomerRiskClient.Snapshot("CUS-1", 80, "VERY_HIGH", "v1", Instant.now()));
+        for (int i = 1; i <= 3; i++) {
+            monitor.evaluate(event("RISK-B" + i, "WIRE", "1", "INR", "2026-12-01T10:00:00Z"), "corr");
+        }
+
+        assertThat(monitor.unpublishedMatches("RISK-B1")).isEmpty();
+        assertThat(monitor.unpublishedMatches("RISK-B2")).isEmpty();
+        assertThat(monitor.unpublishedMatches("RISK-B3")).singleElement()
+                .satisfies(m -> assertThat(m.ruleCode()).isEqualTo("RISK-001"));
+    }
+
+    @Test
+    void conflictingGovernedRuleDoesNotProduceAmbiguousRiskResults() {
+        jdbc.update("update monitoring_rules set rule_code = 'RISK-001' where rule_code = 'TM-001'");
+        when(customerRisk.enabled()).thenReturn(true);
+        when(customerRisk.current("CUS-1")).thenReturn(new CustomerRiskClient.Snapshot(
+                "CUS-1", 71, "HIGH", "v1", Instant.now()));
+        assertThatThrownBy(() -> monitor.evaluate(
+                event("RISK-CONFLICT", "WIRE", "1", "INR", "2026-12-01T10:00:00Z"), "corr"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(results.count()).isZero();
+        assertThat(matches.count()).isZero();
     }
 
     @Test
@@ -135,5 +197,33 @@ class TransactionMonitorTest {
         monitor.evaluate(event("T1", "WIRE", "2000000", "INR", "2026-12-01T10:00:00Z"), "corr");
         mvc.perform(get("/api/v1/monitoring-results/summary").header("Authorization", bearer("USR-1", "AML_ANALYST")))
                 .andExpect(jsonPath("$.evaluated").value(1)).andExpect(jsonPath("$.matched").value(1));
+    }
+
+    @Test
+    void monitoringResultIncludesPublishedMatchesAndEnforcesAccess() throws Exception {
+        monitor.evaluate(event("T1", "WIRE", "2000000", "INR", "2026-12-01T10:00:00Z"), "corr");
+        monitor.evaluate(event("T2", "PAYMENT", "1", "INR", "2026-12-01T10:00:00Z"), "corr");
+        monitor.markPublished("T1", matches.findAll().getFirst().getMatchId());
+
+        mvc.perform(get("/api/v1/monitoring-results/transactions/T1")
+                        .header("Authorization", bearer("USR-1", "AML_ANALYST")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value("T1"))
+                .andExpect(jsonPath("$.outcome").value("MATCHED"))
+                .andExpect(jsonPath("$.matches[0].ruleCode").value("TM-001"))
+                .andExpect(jsonPath("$.matches[0].ruleVersion").value(1));
+        mvc.perform(get("/api/v1/monitoring-results/transactions/T2")
+                        .header("Authorization", bearer("USR-1", "AML_ANALYST")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("NO_MATCH"))
+                .andExpect(jsonPath("$.matches").isEmpty());
+        mvc.perform(get("/api/v1/monitoring-results/transactions/UNKNOWN")
+                        .header("Authorization", bearer("USR-1", "AML_ANALYST")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/monitoring-results/transactions/T1")
+                        .header("Authorization", bearer("USR-1", "COMPLIANCE_ADMIN")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/monitoring-results/transactions/T1"))
+                .andExpect(status().isUnauthorized());
     }
 }

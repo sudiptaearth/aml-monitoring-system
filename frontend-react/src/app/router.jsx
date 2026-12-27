@@ -33,7 +33,7 @@ import { RouteErrorPage } from "../features/errors/RouteErrorPage";
 const guard = (screen, element) => <ProtectedRoute roles={screen.roles}>{element}</ProtectedRoute>;
 
 // Route table (§12, §17). Paths are relative to "/". Screens that are not built yet
-// (reports, analytics, notifications, settings) say so and are not in the menu.
+// (settings) say so and are not in the menu.
 export const routes = [
   {
     errorElement: <RouteErrorPage />,

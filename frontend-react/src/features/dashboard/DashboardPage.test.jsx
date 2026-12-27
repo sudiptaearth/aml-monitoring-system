@@ -2,25 +2,30 @@ import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { alertService } from "../../services/alertService";
 import { caseService } from "../../services/caseService";
-import { transactionService } from "../../services/transactionService";
+import { dashboardService } from "../../services/dashboardService";
 import { renderWithAuth } from "../../test/renderWithAuth";
 import { ApiError } from "../../utils/errors";
 import { DashboardPage } from "./DashboardPage";
 
-vi.mock("../../services/alertService", () => ({ alertService: { getSummary: vi.fn(), getAlerts: vi.fn() } }));
-vi.mock("../../services/caseService", () => ({ caseService: { getSummary: vi.fn(), getCases: vi.fn() } }));
-vi.mock("../../services/transactionService", () => ({ transactionService: { getSummary: vi.fn() } }));
+vi.mock("../../services/alertService", () => ({ alertService: { getAlerts: vi.fn() } }));
+vi.mock("../../services/caseService", () => ({ caseService: { getCases: vi.fn() } }));
+vi.mock("../../services/dashboardService", () => ({ dashboardService: { getSummary: vi.fn() } }));
+
+const summary = {
+  alerts: { open: 17, unassigned: 12, openBySeverity: { HIGH: 6, MEDIUM: 11 } },
+  cases: { open: 3, unassigned: 1, pendingApproval: 2 },
+  transactions: { total: 5000, monitored: 4990, matched: 40, waiting: 10 },
+  unavailableSections: [],
+};
 
 describe("DashboardPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    alertService.getSummary.mockResolvedValue({ data: { open: 17, unassigned: 12, openBySeverity: { HIGH: 6, MEDIUM: 11 } } });
+    dashboardService.getSummary.mockResolvedValue({ data: summary });
     alertService.getAlerts.mockResolvedValue({
       data: { content: [{ alertId: "AL-10001", ruleName: "Possible Structuring", customerId: "CUS-1", severity: "HIGH" }] },
     });
-    caseService.getSummary.mockResolvedValue({ data: { open: 3, unassigned: 1, pendingApproval: 2 } });
     caseService.getCases.mockResolvedValue({ data: { content: [{ caseId: "CASE-2026-00001", title: "Review", status: "PENDING_APPROVAL" }] } });
-    transactionService.getSummary.mockResolvedValue({ data: { total: 5000, monitored: 4990, matched: 40, waiting: 10 } });
   });
 
   it("gives an analyst the counts and their work, with links to the lists", async () => {
@@ -49,14 +54,24 @@ describe("DashboardPage", () => {
   it("leaves case counts out for fraud analysts", async () => {
     renderWithAuth(<DashboardPage />, { roles: ["FRAUD_ANALYST"] });
     await screen.findByText("17");
-    expect(caseService.getSummary).not.toHaveBeenCalled();
+    expect(dashboardService.getSummary).toHaveBeenCalled();
     expect(screen.queryByText("Open cases")).not.toBeInTheDocument();
   });
 
   it("keeps showing the other numbers when one service is down", async () => {
-    caseService.getSummary.mockRejectedValue(new ApiError({ status: 503, message: "Down" }));
+    dashboardService.getSummary.mockResolvedValue({
+      data: { ...summary, cases: undefined, unavailableSections: ["cases"] },
+    });
     renderWithAuth(<DashboardPage />, { roles: ["AUDITOR"] });
     expect(await screen.findByText("Some numbers could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("Unavailable: cases.")).toBeInTheDocument();
     expect(await screen.findByText("17")).toBeInTheDocument();
+  });
+
+  it("reports when the dashboard service itself cannot be reached", async () => {
+    dashboardService.getSummary.mockRejectedValue(new ApiError({ status: 503, message: "Down" }));
+    renderWithAuth(<DashboardPage />, { roles: ["AUDITOR"] });
+    expect(await screen.findByText("Some numbers could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("Down")).toBeInTheDocument();
   });
 });

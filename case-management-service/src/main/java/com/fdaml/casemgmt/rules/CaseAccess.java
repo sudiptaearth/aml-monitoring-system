@@ -28,6 +28,15 @@ public final class CaseAccess {
         return c.getStatus() != CaseStatus.CLOSED_REVIEWED && canWork(actor, c);
     }
 
+    public static boolean canAddEvidence(Actor actor, CaseFile c) {
+        return c.getStatus() != CaseStatus.PENDING_APPROVAL && canAddNote(actor, c);
+    }
+
+    public static boolean canRecordDecision(Actor actor, CaseFile c, String submittedBy) {
+        return actor.isManager() && c.getStatus() == CaseStatus.PENDING_APPROVAL && submittedBy != null
+                && !c.isOwnedBy(actor.userId()) && !actor.userId().equals(submittedBy);
+    }
+
     /** @param submittedBy who last sent the case for approval, or null */
     public static boolean canMove(Actor actor, CaseFile c, CaseTransition t, String submittedBy) {
         return switch (t.by()) {

@@ -28,7 +28,7 @@ public final class LocalServicesLauncher {
     public static void main(String[] args) throws Exception {
         Path folder = Path.of(args.length > 0 ? args[0] : "/app/services");
         Properties settings = loadSettings();
-        // One at a time: seven parallel starts would compete for the same few cores.
+        // One at a time: parallel starts would compete for the same few cores.
         for (String service : serviceNames(settings)) {
             try {
                 start(service, folder.resolve(service + ".jar"), arguments(service, settings));
