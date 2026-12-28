@@ -1,5 +1,13 @@
 # FD-AML architecture
 
+> **This is the target design from the case study, not a description of the code.** The [technical overview](technical-overview.md)
+> describes what runs today. The main differences:
+> - The gateway has no rate limit.
+> - Services call each other with Spring's `RestClient`, not Feign.
+> - Monitoring publishes rule matches (`fdaml.monitoring.results.v1`), and the alert service turns them into alerts.
+> - Reports are started by hand in the portal. The reporting service doesn't use Kafka for case events or store files.
+> - Some table names differ, and sign-in has no MFA step.
+
 Diagrams use Mermaid (renders on GitHub and in most Markdown viewers).
 
 ## Logical architecture (§3)

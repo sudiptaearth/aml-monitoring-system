@@ -9,7 +9,7 @@ How to set up, start and troubleshoot the system. There are two ways to run it:
 ## One-time setup
 
 1. **Docker Desktop** (required): https://www.docker.com/products/docker-desktop/ — start it. The stack needs
-   about 1.5 GB of memory in 6 containers, so Docker Desktop's usual 4 GB (Settings > Resources) is enough.
+   roughly 1.5 GB of memory in 7 containers, so Docker Desktop's usual 4 GB (Settings > Resources) is enough.
 2. **Java 21** (recommended, for faster builds and for running tests). Without it, `./run.sh` builds inside a Maven
    container instead.
 3. **Node 22** (only for the frontend dev server and frontend tests).
@@ -76,19 +76,19 @@ To save memory, the eight business services (identity, customer risk, transactio
 audit) run together in one container, `business-services`. Each has its own code, port and entry in Eureka, and
 `./run.sh logs alert-service` still shows only that service.
 
-`SEPARATE=1 ./run.sh` runs one container per service instead, as a real environment would. It also starts the evidence
-store. That is 14 containers, about 3.5 GB; give
-Docker 6 GB. Add `SEPARATE=1` to `status`, `logs` and `diagnose` too. You can switch either way: the data is kept.
+`SEPARATE=1 ./run.sh` runs one container per service instead, as a real environment would. That is 14
+containers, about 3.5 GB; give Docker 6 GB. Add `SEPARATE=1` to `status`, `logs` and `diagnose` too. You can switch either way: the data is kept.
 
 | Memory after loading 5,000 transactions | Before | Now |
 |---|---|---|
-| Business services | 2,447 MB | 480 MB |
-| MySQL | 499 MB | 205 MB |
-| Kafka | 465 MB | 219 MB |
-| Gateway and Eureka | 417 MB | 394 MB |
-| **Total** (without nginx) | **3.8 GB** | **1.3 GB** |
+| Business services | 2,447 MB | 536 MB |
+| MySQL | 499 MB | 236 MB |
+| Kafka | 465 MB | 204 MB |
+| Gateway and Eureka | 417 MB | 439 MB |
+| **Total** (without nginx) | **3.8 GB** | **1.4 GB** |
 
-Measured with the same programs and settings outside Docker, so expect somewhat different numbers in `docker stats`.
+"Now" was measured on 28 December 2026 with all eight services, running without Docker, so expect somewhat different numbers
+in `docker stats`. The evidence store (`object-storage`), which only the Docker setup starts, is not included.
 
 ## Start it
 
@@ -99,7 +99,7 @@ Measured with the same programs and settings outside Docker, so expect somewhat 
 ```
 
 Wait until `./run.sh` says **"FD-AML is running"** before you start the generator. The first start can take 10 minutes on
-a laptop. `./run.sh status` shows the containers at any time: all 6 must say `healthy`. If you start the generator too
+a laptop. `./run.sh status` shows the containers at any time: all 7 must say `healthy`. If you start the generator too
 early, it says that the services are not ready and waits up to 5 minutes for them.
 
 Use this folder only. The older `wt-transactions`, `wt-monitoring`, `wt-cases` and `wt-customer-risk` folders are
@@ -131,7 +131,7 @@ a real environment must not turn on `fdaml.demo.seed-users`.
 ## Run without Docker (Windows)
 
 `run-local.cmd` starts the same parts as the Docker setup directly on Windows: MySQL 8, Kafka, Eureka, the eight services,
-the gateway and the portal. Together they use about 1.3 GB of memory. You don't need Docker, WSL or administrator rights.
+the gateway and the portal. Together they use about 1.4 GB of memory. You don't need Docker, WSL or administrator rights.
 
 ### What it needs
 
@@ -279,7 +279,7 @@ The script never starts or stops these servers, and `reset` does not delete thei
 
 ## The walkthrough
 
-Once the demo data is loaded, follow [the click-through guide](docs/walkthrough/guide.md): analyst, manager,
+Once the demo data is loaded, follow [the click-through guide](docs/walkthrough/guide.md): analyst, manager, investigator,
 administrator, auditor. The [walkthrough folder](docs/walkthrough/README.md) also has a video and a flowchart.
 
 ## What is not built yet

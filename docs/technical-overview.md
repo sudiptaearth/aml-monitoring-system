@@ -14,7 +14,9 @@ explains how to start it.
 - Three configurable rules check every transaction. A match becomes an alert that explains itself in plain words.
 - Analysts close alerts or open cases from them. Whoever owns or submits a case can't close it.
 - Rule changes also need two people: one proposes, another approves.
-- User actions on alerts, cases, rules and accounts go to an audit trail in which later edits can be detected.
+- Closed cases can lead to a compliance report, which a second person approves. Sending it to a regulator is simulated.
+- User actions on alerts, cases, rules, reports, customer risk and accounts go to an audit trail in which later edits can be
+  detected.
 
 ## Technology
 | Area | Used here |
@@ -48,8 +50,10 @@ flowchart TB
 - **The gateway** finds services through Eureka, checks the access token and gives each request a correlation ID. The ID
   travels through the services, Kafka messages, logs and audit records.
 - **Communication.** Services exchange versioned Kafka events. The transaction service also retrieves monitoring
-  results over HTTP, and the dashboard service calls the alert, case and transaction summaries over HTTP.
-- **Circuit breakers.** Resilience4j protects those four service-to-service HTTP calls independently. After at least
+  results over HTTP. The reporting service calls the alert, case and transaction summaries for the dashboard, and checks a
+  report's case with the case service. With risk screening on, monitoring also asks the customer risk service for the rating.
+- **Circuit breakers.** Resilience4j protects five service-to-service HTTP calls independently: monitoring results, the
+  three dashboard summaries and the report's case check. The optional customer risk lookup retries instead. After at least
   five calls, a 50% failure rate in the last ten opens the affected circuit for 30 seconds. The next requests allow two
   trial calls; successful trials close it. Client-specific HTTP 4xx responses do not trip a shared circuit. Gateway
   routes and Kafka consumers are not covered by these breakers.
@@ -101,7 +105,7 @@ flowchart LR
   mon -->|"transactions.monitored"| txn
   mon -->|"monitoring.results"| alr["alert-service"]
   cas["case-management-service"] -->|"cases.status-changed"| alr
-  idn["identity-service"] & mon & alr & cas -->|"audit.events"| aud["audit-service"]
+  idn["identity-service"] & crs["customer-risk-service"] & rep["compliance-reporting-service"] & mon & alr & cas -->|"audit.events"| aud["audit-service"]
 ```
 
 | Topic | Event | From | To |
@@ -111,7 +115,7 @@ flowchart LR
 | `fdaml.monitoring.results.v1` | A rule matched, with the evidence | monitoring | alert |
 | `fdaml.alerts.created.v1` | A new alert was raised | alert | open for new consumers |
 | `fdaml.cases.status-changed.v1` | An alert was linked to a case, or a case changed status | case-management | alert |
-| `fdaml.audit.events.v1` | Someone did, or was refused, something | identity, monitoring, alert, case-management | audit |
+| `fdaml.audit.events.v1` | Someone did, or was refused, something | identity, customer-risk, monitoring, alert, case-management, compliance-reporting | audit |
 
 Each topic has 3 partitions. Events are JSON in a common envelope: event ID, type, schema version, time, producer and
 correlation ID.
@@ -222,6 +226,8 @@ transactions, even when they arrive later.
 | Decision | Who can make it | Who can't |
 |---|---|---|
 | Close a case | Senior investigator or manager | The owner of the case, and whoever submitted it |
+| Record a case decision, such as "report review needed" | Manager | The owner of the case, and whoever submitted it |
+| Approve or return a compliance report | Manager | Whoever prepared it |
 | Approve a rule change | Manager or administrator | Whoever proposed it |
 
 The services enforce this, not only the portal. Refused attempts are recorded in the audit trail as `DENIED`.
@@ -242,17 +248,26 @@ The services enforce this, not only the portal. Refused attempts are recorded in
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Overview | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Transactions, risk profiles | ✓ | ✓ | ✓ | ✓ | | | |
+| Start risk reviews, record risk assessments | ✓ | | ✓ | ✓ | | | |
 | See alerts | ✓ | ✓ | ✓ | ✓ | | ✓ | |
 | Assign and close alerts | own | own | ✓ | ✓ | | | |
 | Work on cases | own | | ✓ | ✓ | | | |
 | Approve and close cases | | | ✓ | ✓ | | | |
+| Record case decisions | | | | ✓ | | | |
 | Reopen cases | | | | ✓ | | | |
+| Notifications and task reminders | own | | own | own | | | |
+| Prepare compliance reports | | | ✓ | ✓ | | | |
+| Approve reports, record submission | | | | ✓ | | | |
+| See compliance reports | | | ✓ | ✓ | | final | final |
+| Export reports (CSV, PDF) | | | | ✓ | | ✓ | |
+| Operational analytics | | | ✓ | ✓ | ✓ | ✓ | ✓ |
 | See rules | ✓ | ✓ | ✓ | ✓ | ✓ | | |
 | Propose and approve rule changes | | | | ✓ | ✓ | | |
 | Audit trail | own | | own | ✓ | ✓ | ✓ | |
 | Users and roles | | | | | ✓ | | |
 
 "Own" also covers picking up alerts and cases that nobody owns yet. In the audit trail it means the user's own actions.
+"Final" means reports that are approved or further along.
 
 The passwords and the token secret in this repository are for local use. [deployment.md](deployment.md) explains what to
 replace elsewhere.
@@ -319,7 +334,8 @@ whole flow.
 Current gaps include:
 
 - **Compliance reports**: real regulatory submission integration. Submission is currently simulated.
-- **Evidence files**: private upload, retrieval, checksum verification and access logs; only metadata is recorded today.
+- **Evidence files**: malware scanning, and a check against a real object store. Upload, versions, checksums and access logs
+  work, and are off until storage is configured.
 - **Rule simulation enhancements**: version comparisons and false-positive estimates require suitable labelled data.
 - **Analytics and notifications**: false-positive rates, email or push reminders and additional notification types.
 - **Guaranteed event delivery**: an outbox and dead-letter topics, so that events also survive a long Kafka outage.

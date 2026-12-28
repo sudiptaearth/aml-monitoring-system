@@ -5,8 +5,8 @@ Spring Boot 4.1.1 microservices, Spring Security, React 19, MySQL 8, Kafka, Dock
 **Synthetic data only.** An alert is an indication for review, not proof of wrongdoing.
 
 ## Walkthrough
-See the main flow, from a transaction to a closed case:
-- **[Video](docs/walkthrough/walkthrough.mp4)**: 3 minutes, with narration and captions
+See the main flow, from a transaction to a closed case and its report:
+- **[Video](docs/walkthrough/walkthrough.mp4)**: 4½ minutes, with narration and captions
 - **[Flowchart](docs/walkthrough/flow.md)**: the whole flow on one page
 - **[Guide](docs/walkthrough/guide.md)**: the same steps to try yourself, role by role
 

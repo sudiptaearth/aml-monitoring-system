@@ -56,6 +56,8 @@ authorization and state transitions itself.
 
 ## Screen status
 
-Live against the API: Login (1), Compliance Overview (2), Alert Queue (5),
-Audit Trail (17). The other 16 screens are routed placeholders that list their
-planned components and endpoints, from `src/config/screens.js`.
+All screens in the menu work against the API. Two parts depend on settings that are off by default: uploading evidence
+files, and alerts from customer risk screening. See [the deployment guide](../docs/deployment.md#optional-evidence-and-risk-features).
+
+Only System Settings (20) isn't built. Its route shows a placeholder from `src/config/screens.js` and it isn't in the menu.
+[RUNNING.md](../RUNNING.md#what-is-not-built-yet) lists what is still missing inside the other screens.

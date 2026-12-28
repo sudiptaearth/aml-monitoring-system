@@ -1,7 +1,7 @@
 # Dashboard summary API
 
-The summary brings together existing alert, case and transaction counts. Counts are live examples, not report counts.
-Compliance report workflows and pending report counts are not implemented.
+The summary brings together existing alert, case and transaction counts. It does not count
+compliance reports. Reports have their own workflow and list; see the [compliance reporting API](compliance-reporting-api.md).
 
 ## Test in Postman
 

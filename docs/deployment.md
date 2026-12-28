@@ -12,6 +12,7 @@ real environment.
 | business-services | internal 8081-8088 | The eight services in one JVM (`local-services/`), local use only. Reached only through the gateway |
 | mysql | 3306 (inside Docker only) | One schema and one account per service (`infra/mysql/init`) |
 | kafka | 9094 (host), 9092 (internal) | KRaft single node; `kafka-init` creates topics |
+| object-storage | 8333 | SeaweedFS S3 API for evidence files; `object-storage-init` creates the bucket. Unused until configured, see below |
 
 `SEPARATE=1 ./run.sh` replaces `business-services` with one container per service (8081-8088), as a real environment
 runs them. Both Compose modes are configured to start `object-storage` (SeaweedFS S3 API, port 8333) and initialize
